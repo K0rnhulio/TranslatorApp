@@ -21,3 +21,5 @@ CARTESIA_API_KEY=sk_car_...
 3. Build and run on a device. Allow the microphone.
 
 Do not commit API keys.
+
+See [CODING.md](CODING.md) for architecture, audio/UI landmines, and how to change models or voices.
