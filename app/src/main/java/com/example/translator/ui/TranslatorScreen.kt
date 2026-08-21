@@ -275,7 +275,6 @@ private fun ConversationPane(
             TranscriptList(
                 speaker = speaker,
                 state = state,
-                accent = accent,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
@@ -356,13 +355,11 @@ private fun StatusChip(
 private fun TranscriptList(
     speaker: Speaker,
     state: TranslatorUiState,
-    accent: Color,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
     val livePrimary = paneText(speaker, state.activeSpeaker, state.liveSourceText, state.liveTranslatedText)
-    val liveSecondary = paneOtherText(speaker, state.activeSpeaker, state.liveSourceText, state.liveTranslatedText)
-    val showLive = livePrimary.isNotBlank() || liveSecondary.isNotBlank()
+    val showLive = livePrimary.isNotBlank()
 
     LaunchedEffect(state.history.size, showLive, livePrimary) {
         val count = state.history.size + if (showLive) 1 else 0
@@ -375,23 +372,11 @@ private fun TranscriptList(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         items(state.history, key = { it.id }) { turn ->
-            TurnCard(speaker = speaker, turn = turn, accent = accent)
+            TurnCard(speaker = speaker, turn = turn)
         }
         if (showLive) {
             item(key = "live") {
-                Column {
-                    if (livePrimary.isNotBlank()) {
-                        ScaledTranscript(text = livePrimary, primary = true)
-                    }
-                    if (liveSecondary.isNotBlank()) {
-                        ScaledTranscript(
-                            text = liveSecondary,
-                            primary = false,
-                            color = TextMuted,
-                            modifier = Modifier.padding(top = 4.dp),
-                        )
-                    }
-                }
+                ScaledTranscript(text = livePrimary, primary = true)
             }
         }
     }
@@ -401,10 +386,9 @@ private fun TranscriptList(
 private fun TurnCard(
     speaker: Speaker,
     turn: ConversationTurn,
-    accent: Color,
 ) {
     val primary = if (speaker == turn.speaker) turn.sourceText else turn.translatedText
-    val secondary = if (speaker == turn.speaker) turn.translatedText else turn.sourceText
+    if (primary.isBlank()) return
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -412,17 +396,7 @@ private fun TurnCard(
             .background(Color.White.copy(alpha = 0.05f))
             .padding(12.dp),
     ) {
-        if (primary.isNotBlank()) {
-            ScaledTranscript(text = primary, primary = true)
-        }
-        if (secondary.isNotBlank()) {
-            ScaledTranscript(
-                text = secondary,
-                primary = false,
-                color = accent.copy(alpha = 0.85f),
-                modifier = Modifier.padding(top = 4.dp),
-            )
-        }
+        ScaledTranscript(text = primary, primary = true)
     }
 }
 
@@ -577,16 +551,6 @@ private fun paneText(
 ): String {
     val speaker = active ?: return ""
     return if (pane == speaker) source else translated
-}
-
-private fun paneOtherText(
-    pane: Speaker,
-    active: Speaker?,
-    source: String,
-    translated: String,
-): String {
-    val speaker = active ?: return ""
-    return if (pane == speaker) translated else source
 }
 
 private fun englishStatus(state: TranslatorUiState): String = when {
