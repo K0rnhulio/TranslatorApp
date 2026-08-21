@@ -6,7 +6,7 @@ Native Android EN–VI dual-surface push-to-talk translator. The phone lies flat
 
 1. **STT** — Groq `whisper-large-v3-turbo`
 2. **Translation** — Groq `qwen/qwen3.6-27b` (Qwen 2.5 32B Instruct was decommissioned on Groq)
-3. **TTS** — Cartesia Sonic 3.5
+3. **TTS** — Cartesia Sonic 3.5 (Skylar for English, Lien for Vietnamese)
 
 ## Setup
 

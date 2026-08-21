@@ -250,11 +250,18 @@ class GroqCascadeBackend(
     }
 
     private fun synthesize(text: String, language: String): ByteArray {
+        val voiceId = if (language == "vi") TTS_VOICE_VI else TTS_VOICE_EN
         val payload = JSONObject()
             .put("model_id", TTS_MODEL)
             .put("transcript", text)
-            .put("voice", JSONObject().put("id", TTS_VOICE_ID))
+            .put("voice", JSONObject().put("id", voiceId))
             .put("language", language)
+            .put(
+                "generation_config",
+                JSONObject()
+                    .put("speed", 1)
+                    .put("volume", 1),
+            )
             .put(
                 "output_format",
                 JSONObject()
@@ -269,7 +276,7 @@ class GroqCascadeBackend(
             .header("Content-Type", "application/json")
             .post(payload.toString().toRequestBody("application/json".toMediaType()))
             .build()
-        Log.i(TAG, "TTS start lang=$language")
+        Log.i(TAG, "TTS start lang=$language voice=$voiceId")
         http.newCall(request).execute().use { response ->
             val body = response.body ?: throw IllegalStateException("Empty TTS body")
             if (!response.isSuccessful) {
@@ -297,7 +304,10 @@ class GroqCascadeBackend(
         private const val STT_MODEL = "whisper-large-v3-turbo"
         private const val TRANSLATE_MODEL = "qwen/qwen3.6-27b"
         private const val TTS_MODEL = "sonic-3.5"
-        private const val TTS_VOICE_ID = "db6b0ed5-d5d3-463d-ae85-518a07d3c2b4"
+        // Skylar is native en-US. Using her for Vietnamese produces an English accent.
+        private const val TTS_VOICE_EN = "db6b0ed5-d5d3-463d-ae85-518a07d3c2b4"
+        // Lien is native southern Vietnamese (vi-VN).
+        private const val TTS_VOICE_VI = "8e8f222d-c817-4cc5-822b-8bf76ca7e98d"
         private const val CARTESIA_TTS = "https://api.cartesia.ai/tts/bytes"
         private const val CARTESIA_VERSION = "2026-08-14"
         private const val OUTPUT_SAMPLE_RATE = 24_000
