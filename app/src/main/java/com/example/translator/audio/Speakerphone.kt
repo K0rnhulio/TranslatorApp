@@ -1,0 +1,51 @@
+package com.example.translator.audio
+
+import android.content.Context
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Build
+
+/**
+ * Tabletop playback must come out of the loudspeaker. MODE_IN_COMMUNICATION
+ * also keeps hardware AEC aligned with VOICE_COMMUNICATION capture.
+ */
+class Speakerphone(context: Context) {
+    private val audioManager = context.getSystemService(AudioManager::class.java)
+    private var previousMode = AudioManager.MODE_NORMAL
+    private var previousSpeakerphone = false
+    private var engaged = false
+
+    fun engage() {
+        if (engaged) return
+        previousMode = audioManager.mode
+        @Suppress("DEPRECATION")
+        previousSpeakerphone = audioManager.isSpeakerphoneOn
+        audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val speaker = audioManager.availableCommunicationDevices.firstOrNull {
+                it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+            }
+            if (speaker != null) {
+                audioManager.setCommunicationDevice(speaker)
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.isSpeakerphoneOn = true
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.isSpeakerphoneOn = true
+        }
+        engaged = true
+    }
+
+    fun release() {
+        if (!engaged) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            audioManager.clearCommunicationDevice()
+        }
+        @Suppress("DEPRECATION")
+        audioManager.isSpeakerphoneOn = previousSpeakerphone
+        audioManager.mode = previousMode
+        engaged = false
+    }
+}
