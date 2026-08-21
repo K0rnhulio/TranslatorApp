@@ -117,8 +117,8 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
                 errorMessage = null,
             )
         }
-        audio.startUtterance()
         backend.beginUtterance(side)
+        audio.startUtterance()
         return true
     }
 
@@ -286,13 +286,19 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         override fun onError(message: String) {
-            reconnectJob?.cancel()
             val friendly = friendlyError(message)
+            val fatal = friendly.contains("API key", ignoreCase = true) ||
+                friendly.contains("credits", ignoreCase = true)
+            if (fatal) reconnectJob?.cancel()
             _state.update {
                 it.copy(
                     errorMessage = friendly,
                     connectionDetail = friendly,
-                    connection = ConnectionState.ERROR,
+                    connection = if (fatal && it.connection != ConnectionState.READY) {
+                        ConnectionState.ERROR
+                    } else {
+                        it.connection
+                    },
                 )
             }
         }

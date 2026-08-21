@@ -49,9 +49,8 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun v1_backend_is_gemini_live_with_groq_swap_point() {
-        assertEquals(TranslationBackendKind.GEMINI_LIVE, TranslationBackendFactory.kind)
-        assertEquals(2, TranslationBackendKind.entries.size)
-        assertTrue(TranslationBackendKind.entries.contains(TranslationBackendKind.GROQ_CASCADE))
+    fun v1_backend_is_groq_cascade() {
+        assertEquals(TranslationBackendKind.GROQ_CASCADE, TranslationBackendFactory.kind)
+        assertTrue(TranslationBackendKind.entries.contains(TranslationBackendKind.GEMINI_LIVE))
     }
 }

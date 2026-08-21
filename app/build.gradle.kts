@@ -11,9 +11,14 @@ val localProperties = Properties().apply {
         file.inputStream().use { load(it) }
     }
 }
-val geminiApiKey = (localProperties.getProperty("GEMINI_API_KEY")
-    ?: System.getenv("GEMINI_API_KEY")
-    ?: "").replace("\\", "\\\\").replace("\"", "\\\"")
+fun secret(name: String): String =
+    (localProperties.getProperty(name) ?: System.getenv(name) ?: "")
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+
+val geminiApiKey = secret("GEMINI_API_KEY")
+val groqApiKey = secret("GROQ_API_KEY")
+val cartesiaApiKey = secret("CARTESIA_API_KEY")
 
 android {
     namespace = "com.example.translator"
@@ -30,6 +35,8 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GEMINI_API_KEY", "\"$geminiApiKey\"")
+        buildConfigField("String", "GROQ_API_KEY", "\"$groqApiKey\"")
+        buildConfigField("String", "CARTESIA_API_KEY", "\"$cartesiaApiKey\"")
     }
 
     buildTypes {

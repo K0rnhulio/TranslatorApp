@@ -1,18 +1,23 @@
 # Translator
 
-Native Android EN–VI dual-surface push-to-talk translator. The phone lies flat on the table: upper half is English (rotated 180°), lower half is Vietnamese. Hold a half, speak, release — Gemini Live translates and plays the other language.
+Native Android EN–VI dual-surface push-to-talk translator. The phone lies flat on the table: upper half is English (rotated 180°), lower half is Vietnamese. Hold a half, speak, release — the app transcribes, translates, and speaks the other language.
+
+## Pipeline
+
+1. **STT** — Groq `whisper-large-v3-turbo`
+2. **Translation** — Groq `qwen/qwen3.6-27b` (Qwen 2.5 32B Instruct was decommissioned on Groq)
+3. **TTS** — Cartesia Sonic 3.5
 
 ## Setup
 
 1. Open the project in Android Studio (min SDK 34).
-2. Get a key from [Google AI Studio](https://aistudio.google.com/apikey).
-3. Add it to `local.properties` (this file is gitignored):
+2. Add keys to `local.properties` (gitignored):
 
 ```
-GEMINI_API_KEY=your_key_here
+GROQ_API_KEY=gsk_...
+CARTESIA_API_KEY=sk_car_...
 ```
 
-4. The Google AI Studio project must have billing credits, or Gemini Live will refuse the session.
-5. Build and run on a device.
+3. Build and run on a device. Allow the microphone.
 
 Do not commit API keys.

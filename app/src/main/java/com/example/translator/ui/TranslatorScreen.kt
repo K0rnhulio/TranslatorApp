@@ -138,7 +138,7 @@ fun TranslatorRoute(
             .navigationBarsPadding(),
     ) {
         when {
-            !state.hasApiKey -> ApiKeyMissing()
+            !state.hasApiKey -> ApiKeyMissing(state.connectionDetail)
             !hasMicPermission -> PermissionGate(
                 onRequest = { launcher.launch(Manifest.permission.RECORD_AUDIO) },
             )
@@ -283,6 +283,7 @@ private fun ConversationPane(
             Spacer(Modifier.height(8.dp))
             val hint = when {
                 showRecording -> recordingHint
+                !state.errorMessage.isNullOrBlank() -> state.errorMessage ?: connectingHint
                 isProcessing -> processingHint
                 isPlayingHere -> playingHint
                 state.connection == ConnectionState.ERROR -> errorHint
@@ -312,15 +313,19 @@ private fun ConversationPane(
                 .pointerInput(speaker) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
+                        val won = onPress(speaker)
+                        if (!won) {
+                            waitForUpOrCancellation()
+                            return@awaitEachGesture
+                        }
                         held = true
                         view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                        val won = onPress(speaker)
                         try {
                             waitForUpOrCancellation()
                         } finally {
                             held = false
                             view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                            if (won) onRelease(speaker)
+                            onRelease(speaker)
                         }
                     }
                 },
@@ -537,7 +542,7 @@ private fun PermissionGate(onRequest: () -> Unit) {
 }
 
 @Composable
-private fun ApiKeyMissing() {
+private fun ApiKeyMissing(detail: String) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -546,7 +551,7 @@ private fun ApiKeyMissing() {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            "Add a Gemini API key",
+            "API keys required",
             color = TextPrimary,
             fontSize = 22.sp,
             fontWeight = FontWeight.Bold,
@@ -554,7 +559,9 @@ private fun ApiKeyMissing() {
         )
         Spacer(Modifier.height(12.dp))
         Text(
-            "Put GEMINI_API_KEY=… in local.properties (from aistudio.google.com/apikey), then rebuild.",
+            detail.ifBlank {
+                "Put GROQ_API_KEY and CARTESIA_API_KEY in local.properties, then rebuild."
+            },
             color = TextMuted,
             fontSize = 16.sp,
             textAlign = TextAlign.Center,
