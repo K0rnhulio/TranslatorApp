@@ -344,8 +344,9 @@ class GeminiLiveBackend(
         val parts = content.optJSONObject("modelTurn")?.optJSONArray("parts")
         if (parts != null) {
             for (i in 0 until parts.length()) {
-                val inline = parts.optJSONObject(i)?.optJSONObject("inlineData") ?: continue
-                val data = inline.optString("data")
+                val part = parts.optJSONObject(i) ?: continue
+                val inline = part.optJSONObject("inlineData") ?: part.optJSONObject("inline_data")
+                val data = inline?.optString("data").orEmpty().ifBlank { part.optString("data") }
                 if (data.isBlank()) continue
                 val pcm = try {
                     Base64.decode(data, Base64.DEFAULT)
@@ -353,6 +354,7 @@ class GeminiLiveBackend(
                     continue
                 }
                 if (pcm.isNotEmpty()) {
+                    Log.d(TAG, "Audio chunk ${pcm.size} bytes")
                     listener.onAudio(pcm, OUTPUT_SAMPLE_RATE)
                 }
             }

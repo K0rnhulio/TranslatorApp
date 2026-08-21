@@ -21,6 +21,15 @@ class Speakerphone(context: Context) {
         @Suppress("DEPRECATION")
         previousSpeakerphone = audioManager.isSpeakerphoneOn
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+        val voice = AudioManager.STREAM_VOICE_CALL
+        if (audioManager.getStreamVolume(voice) == 0) {
+            audioManager.setStreamVolume(voice, audioManager.getStreamMaxVolume(voice), 0)
+        }
+        audioManager.requestAudioFocus(
+            null,
+            AudioManager.STREAM_VOICE_CALL,
+            AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK,
+        )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val speaker = audioManager.availableCommunicationDevices.firstOrNull {
                 it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER

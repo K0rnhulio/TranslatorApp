@@ -78,6 +78,7 @@ class PcmPlayer(
         }
         track = created
         try {
+            created.setVolume(AudioTrack.getMaxVolume())
             created.play()
             var quietSince = 0L
             while (running) {
@@ -96,7 +97,7 @@ class PcmPlayer(
                     val now = SystemClock.elapsedRealtime()
                     if (quietSince == 0L) {
                         quietSince = now
-                    } else if (now - quietSince >= 350L) {
+                    } else if (now - quietSince >= 800L) {
                         emitFinished()
                         generationComplete.set(false)
                         quietSince = 0L
@@ -134,7 +135,7 @@ class PcmPlayer(
             AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build(),
                 )

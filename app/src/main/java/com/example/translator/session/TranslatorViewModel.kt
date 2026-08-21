@@ -251,6 +251,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         override fun onAudio(pcm: ByteArray, sampleRateHz: Int) {
             val snapshot = _state.value
             if (snapshot.phase == TurnPhase.IDLE) return
+            audio.startPlayback()
             audio.play(pcm)
         }
 
@@ -263,7 +264,6 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
 
         override fun onGenerationComplete() {
             audio.startPlayback()
-            audio.markPlaybackComplete()
         }
 
         override fun onTurnComplete() {
