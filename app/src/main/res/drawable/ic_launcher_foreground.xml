@@ -1,30 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path android:pathData="M31,63.928c0,0 6.4,-11 12.1,-13.1c7.2,-2.6 26,-1.4 26,-1.4l38.1,38.1L107,108.928l-32,-1L31,63.928z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:endX="85.84757"
-                android:endY="92.4963"
-                android:startX="42.9492"
-                android:startY="49.59793"
-                android:type="linear">
-                <item
-                    android:color="#44000000"
-                    android:offset="0.0" />
-                <item
-                    android:color="#00000000"
-                    android:offset="1.0" />
-            </gradient>
-        </aapt:attr>
-    </path>
-    <path
-        android:fillColor="#FFFFFF"
-        android:fillType="nonZero"
-        android:pathData="M65.3,45.828l3.8,-6.6c0.2,-0.4 0.1,-0.9 -0.3,-1.1c-0.4,-0.2 -0.9,-0.1 -1.1,0.3l-3.9,6.7c-6.3,-2.8 -13.4,-2.8 -19.7,0l-3.9,-6.7c-0.2,-0.4 -0.7,-0.5 -1.1,-0.3C38.8,38.328 38.7,38.828 38.9,39.228l3.8,6.6C36.2,49.428 31.7,56.028 31,63.928h46C76.3,56.028 71.8,49.428 65.3,45.828zM43.4,57.328c-0.8,0 -1.5,-0.5 -1.8,-1.2c-0.3,-0.7 -0.1,-1.5 0.4,-2.1c0.5,-0.5 1.4,-0.7 2.1,-0.4c0.7,0.3 1.2,1 1.2,1.8C45.3,56.528 44.5,57.328 43.4,57.328L43.4,57.328zM64.6,57.328c-0.8,0 -1.5,-0.5 -1.8,-1.2s-0.1,-1.5 0.4,-2.1c0.5,-0.5 1.4,-0.7 2.1,-0.4c0.7,0.3 1.2,1 1.2,1.8C66.5,56.528 65.6,57.328 64.6,57.328L64.6,57.328z"
-        android:strokeWidth="1"
-        android:strokeColor="#00000000" />
+
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.88"
+        android:scaleY="0.88">
+
+        <!-- Soft bubble shadows -->
+        <path
+            android:fillColor="#4D000000"
+            android:pathData="M34,28.5 h21 a8.5,8.5 0 0 1 8.5,8.5 v11 a8.5,8.5 0 0 1 -8.5,8.5 h-21 a8.5,8.5 0 0 1 -8.5,-8.5 v-11 a8.5,8.5 0 0 1 8.5,-8.5 z" />
+        <path
+            android:fillColor="#4D000000"
+            android:pathData="M55,55.5 h21 a8.5,8.5 0 0 1 8.5,8.5 v11 a8.5,8.5 0 0 1 -8.5,8.5 h-21 a8.5,8.5 0 0 1 -8.5,-8.5 v-11 a8.5,8.5 0 0 1 8.5,-8.5 z" />
+
+        <!-- Top-left English voice bubble (#7EB6FF gradient) -->
+        <path android:pathData="M32.5,26 h21 a8.5,8.5 0 0 1 8.5,8.5 v11 a8.5,8.5 0 0 1 -8.5,8.5 h-17.5 l-11,5 l3,-7 a8.5,8.5 0 0 1 -4,-7.5 v-10 a8.5,8.5 0 0 1 8.5,-8.5 z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:startX="24"
+                    android:startY="26"
+                    android:endX="62"
+                    android:endY="58"
+                    android:type="linear">
+                    <item android:color="#8FC2FF" android:offset="0.0" />
+                    <item android:color="#62A0F5" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Waveform bars inside English bubble -->
+        <path
+            android:fillColor="#0F1D30"
+            android:pathData="M34.5,35.8 a1.65,1.65 0 0 1 1.65,1.65 v5.1 a1.65,1.65 0 0 1 -3.3,0 v-5.1 a1.65,1.65 0 0 1 1.65,-1.65 z" />
+        <path
+            android:fillColor="#0F1D30"
+            android:pathData="M40.5,32.4 a1.65,1.65 0 0 1 1.65,1.65 v11.9 a1.65,1.65 0 0 1 -3.3,0 v-11.9 a1.65,1.65 0 0 1 1.65,-1.65 z" />
+        <path
+            android:fillColor="#0F1D30"
+            android:pathData="M46.5,34.5 a1.65,1.65 0 0 1 1.65,1.65 v7.7 a1.65,1.65 0 0 1 -3.3,0 v-7.7 a1.65,1.65 0 0 1 1.65,-1.65 z" />
+        <path
+            android:fillColor="#0F1D30"
+            android:pathData="M52.5,36.6 a1.65,1.65 0 0 1 1.65,1.65 v3.5 a1.65,1.65 0 0 1 -3.3,0 v-3.5 a1.65,1.65 0 0 1 1.65,-1.65 z" />
+
+        <!-- Bottom-right Vietnamese voice bubble (#F0B429 gradient) -->
+        <path android:pathData="M54.5,54 h21 a8.5,8.5 0 0 1 8.5,8.5 v11 a8.5,8.5 0 0 1 -4,7.2 l3,5.3 l-11,-4 h-17.5 a8.5,8.5 0 0 1 -8.5,-8.5 v-11 a8.5,8.5 0 0 1 8.5,-8.5 z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:startX="46"
+                    android:startY="54"
+                    android:endX="84"
+                    android:endY="86"
+                    android:type="linear">
+                    <item android:color="#FFD05B" android:offset="0.0" />
+                    <item android:color="#E59C18" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Waveform bars inside Vietnamese bubble -->
+        <path
+            android:fillColor="#211508"
+            android:pathData="M55.5,64.6 a1.65,1.65 0 0 1 1.65,1.65 v3.5 a1.65,1.65 0 0 1 -3.3,0 v-3.5 a1.65,1.65 0 0 1 1.65,-1.65 z" />
+        <path
+            android:fillColor="#211508"
+            android:pathData="M61.5,62.5 a1.65,1.65 0 0 1 1.65,1.65 v7.7 a1.65,1.65 0 0 1 -3.3,0 v-7.7 a1.65,1.65 0 0 1 1.65,-1.65 z" />
+        <path
+            android:fillColor="#211508"
+            android:pathData="M67.5,60.4 a1.65,1.65 0 0 1 1.65,1.65 v11.9 a1.65,1.65 0 0 1 -3.3,0 v-11.9 a1.65,1.65 0 0 1 1.65,-1.65 z" />
+        <path
+            android:fillColor="#211508"
+            android:pathData="M73.5,63.8 a1.65,1.65 0 0 1 1.65,1.65 v5.1 a1.65,1.65 0 0 1 -3.3,0 v-5.1 a1.65,1.65 0 0 1 1.65,-1.65 z" />
+
+        <!-- Center dark cutout ring -->
+        <path
+            android:fillColor="#0B0F14"
+            android:pathData="M54,42.8 a11.2,11.2 0 1 1 0,22.4 a11.2,11.2 0 1 1 0,-22.4 z" />
+
+        <!-- Center emerald-teal translation medallion -->
+        <path
+            android:fillColor="#3DDC97"
+            android:pathData="M54,45.1 a8.9,8.9 0 1 1 0,17.8 a8.9,8.9 0 1 1 0,-17.8 z" />
+
+        <!-- Opposing swap arrows (right on top, left on bottom) -->
+        <path
+            android:fillColor="#0B0F14"
+            android:pathData="M49.2,50.65 h7.6 v-1.75 l3.5,2.7 l-3.5,2.7 v-1.75 h-7.6 z" />
+        <path
+            android:fillColor="#0B0F14"
+            android:pathData="M58.8,57.35 h-7.6 v1.75 l-3.5,-2.7 l3.5,-2.7 v1.75 h7.6 z" />
+    </group>
 </vector>

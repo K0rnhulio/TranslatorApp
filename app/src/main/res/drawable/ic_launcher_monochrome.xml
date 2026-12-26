@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.88"
+        android:scaleY="0.88">
+
+        <!-- Top-left outline bubble -->
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="3.2"
+            android:strokeLineJoin="round"
+            android:pathData="M32.5,26 h21 a8.5,8.5 0 0 1 8.5,8.5 v11 a8.5,8.5 0 0 1 -8.5,8.5 h-17.5 l-11,5 l3,-7 a8.5,8.5 0 0 1 -4,-7.5 v-10 a8.5,8.5 0 0 1 8.5,-8.5 z" />
+
+        <!-- Waveform bars inside top-left bubble -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M34.5,35.8 a1.65,1.65 0 0 1 1.65,1.65 v5.1 a1.65,1.65 0 0 1 -3.3,0 v-5.1 a1.65,1.65 0 0 1 1.65,-1.65 z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M40.5,32.4 a1.65,1.65 0 0 1 1.65,1.65 v11.9 a1.65,1.65 0 0 1 -3.3,0 v-11.9 a1.65,1.65 0 0 1 1.65,-1.65 z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M46.5,34.5 a1.65,1.65 0 0 1 1.65,1.65 v7.7 a1.65,1.65 0 0 1 -3.3,0 v-7.7 a1.65,1.65 0 0 1 1.65,-1.65 z" />
+
+        <!-- Bottom-right filled bubble with swap arrows -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M54.5,54 h21 a8.5,8.5 0 0 1 8.5,8.5 v11 a8.5,8.5 0 0 1 -4,7.2 l3,5.3 l-11,-4 h-17.5 a8.5,8.5 0 0 1 -8.5,-8.5 v-11 a8.5,8.5 0 0 1 8.5,-8.5 z" />
+    </group>
+</vector>
