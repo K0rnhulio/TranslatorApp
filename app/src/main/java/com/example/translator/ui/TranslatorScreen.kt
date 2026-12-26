@@ -505,7 +505,7 @@ private fun ContextCornerPill(
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 170.dp),
+            modifier = Modifier.widthIn(max = 145.dp),
         )
         if (hasConversationContext && onClear != null) {
             Box(

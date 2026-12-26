@@ -103,16 +103,17 @@ enum class Interlocutor(
 
 enum class SituationPreset(
     val label: String,
+    val shortLabel: String,
     val promptHint: String,
 ) {
-    NONE("None", ""),
-    MOTORBIKE_REPAIR("Motorbike repair", "Talking at a motorbike repair shop (parts, mechanical symptoms, repair cost, timing)."),
-    PHARMACY_DOCTOR("Pharmacy / Doctor", "Talking with a pharmacist or doctor about health symptoms, dosage, or medicine."),
-    RESTAURANT_CAFE("Restaurant / Cafe", "Ordering food or drinks at a restaurant or cafe, dietary preferences, bill."),
-    TAXI_GRAB("Taxi / Grab", "Talking with a taxi/Grab driver about destination, directions, stops, or fare."),
-    SHOPPING("Shopping / Price", "Shopping at a market or store, asking about items, sizes, and price."),
-    FAMILY("Family / Partner's parents", "Warm, respectful family conversation with partner's parents or relatives."),
-    HOTEL_RENT("Hotel / Rent", "Talking about accommodation, check-in, room issues, or renting."),
+    NONE("None", "", ""),
+    MOTORBIKE_REPAIR("Motorbike repair", "Motorbike", "Talking at a motorbike repair shop (parts, mechanical symptoms, repair cost, timing)."),
+    PHARMACY_DOCTOR("Pharmacy / Doctor", "Pharmacy", "Talking with a pharmacist or doctor about health symptoms, dosage, or medicine."),
+    RESTAURANT_CAFE("Restaurant / Cafe", "Restaurant", "Ordering food or drinks at a restaurant or cafe, dietary preferences, bill."),
+    TAXI_GRAB("Taxi / Grab", "Taxi / Grab", "Talking with a taxi/Grab driver about destination, directions, stops, or fare."),
+    SHOPPING("Shopping / Price", "Shopping", "Shopping at a market or store, asking about items, sizes, and price."),
+    FAMILY("Family / Partner's parents", "Family", "Warm, respectful family conversation with partner's parents or relatives."),
+    HOTEL_RENT("Hotel / Rent", "Hotel / Rent", "Talking about accommodation, check-in, room issues, or renting."),
 }
 
 data class TranslationSettings(
@@ -136,9 +137,8 @@ data class TranslationSettings(
     val contextBadgeLabel: String
         get() = when {
             interlocutor != Interlocutor.AUTO -> interlocutor.shortLabel
-            situation != SituationPreset.NONE -> situation.label
+            situation != SituationPreset.NONE -> situation.shortLabel
             conversationContext.isNotBlank() -> "Active"
-            aboutMe.isNotBlank() -> "Profile"
             else -> ""
         }
 

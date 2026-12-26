@@ -10,12 +10,29 @@ data class ApiKeysConfig(
     val cartesiaApiKey: String = "",
 ) {
     fun trimmed(): ApiKeysConfig = copy(
-        geminiApiKey = geminiApiKey.trim(),
-        googleCloudTtsKey = googleCloudTtsKey.trim(),
-        googleCloudProject = googleCloudProject.trim(),
-        groqApiKey = groqApiKey.trim(),
-        cartesiaApiKey = cartesiaApiKey.trim(),
+        geminiApiKey = sanitizeCredential(geminiApiKey),
+        googleCloudTtsKey = sanitizeCredential(googleCloudTtsKey),
+        googleCloudProject = sanitizeCredential(googleCloudProject),
+        groqApiKey = sanitizeCredential(groqApiKey),
+        cartesiaApiKey = sanitizeCredential(cartesiaApiKey),
     )
+
+    fun validationError(): String? {
+        val fields = listOf(
+            "Vertex AI API Key" to geminiApiKey,
+            "Cloud TTS API Key" to googleCloudTtsKey,
+            "Google Cloud Project Number" to googleCloudProject,
+            "Groq API Key" to groqApiKey,
+            "Cartesia API Key" to cartesiaApiKey,
+        )
+        for ((label, raw) in fields) {
+            val cleaned = sanitizeCredential(raw)
+            if (cleaned.isNotEmpty() && !isValidHeaderToken(cleaned)) {
+                return "$label contains unsupported characters or spaces."
+            }
+        }
+        return null
+    }
 
     val hasGoogleCascade: Boolean
         get() = geminiApiKey.isNotBlank()
@@ -30,6 +47,12 @@ data class ApiKeysConfig(
         get() = hasGoogleCascade || hasGeminiLive || hasGroqCascade
 
     companion object {
+        fun sanitizeCredential(value: String): String =
+            value.replace("\r", "").replace("\n", "").trim()
+
+        fun isValidHeaderToken(value: String): Boolean =
+            value.isNotEmpty() && value.all { ch -> ch.code in 0x21..0x7E }
+
         fun fromBuildConfig(): ApiKeysConfig = ApiKeysConfig(
             geminiApiKey = BuildConfig.GEMINI_API_KEY,
             googleCloudTtsKey = BuildConfig.GOOGLE_CLOUD_TTS_KEY,

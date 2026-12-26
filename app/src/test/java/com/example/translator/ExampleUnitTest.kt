@@ -173,6 +173,10 @@ class ExampleUnitTest {
         assertFalse(options.first { it.kind == TranslationBackendKind.GROQ_CASCADE }.configured)
 
         assertFalse(ApiKeysConfig().hasAnyBackend)
+        assertEquals("AQ.clean", ApiKeysConfig.sanitizeCredential("  AQ.clean\r\n"))
+        assertEquals(null, ApiKeysConfig(geminiApiKey = "AQ.valid-key_123").validationError())
+        assertTrue(ApiKeysConfig(geminiApiKey = "AQ.bad key").validationError() != null)
+        assertTrue(ApiKeysConfig(geminiApiKey = "AQ.bad\u200Bkey").validationError() != null)
     }
 
     @Test
@@ -187,8 +191,12 @@ class ExampleUnitTest {
         val profileOnly = TranslationSettings(aboutMe = "35yo male tourist")
         assertFalse(profileOnly.hasConversationContext)
         assertTrue(profileOnly.hasAnyContext)
-        assertEquals("Profile", profileOnly.contextBadgeLabel)
+        assertEquals("", profileOnly.contextBadgeLabel)
         assertTrue(profileOnly.buildPromptGuidance().contains("35yo male tourist"))
+
+        val situationOnly = TranslationSettings(situation = SituationPreset.FAMILY)
+        assertTrue(situationOnly.hasConversationContext)
+        assertEquals("Family", situationOnly.contextBadgeLabel)
 
         val full = TranslationSettings(
             aboutMe = "35yo male",

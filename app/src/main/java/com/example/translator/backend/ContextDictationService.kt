@@ -4,17 +4,24 @@ import android.util.Base64
 import android.util.Log
 import com.example.translator.audio.PcmAudioUtils
 import com.example.translator.model.ApiKeysConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.coroutineContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * Fast speech-to-context-note transcription for the in-app Context sheet.
@@ -22,7 +29,6 @@ import java.util.concurrent.atomic.AtomicReference
  * falling back to Groq Whisper if only Groq is configured.
  */
 class ContextDictationService {
-    private val activeCall = AtomicReference<Call?>(null)
     private val http = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
@@ -30,20 +36,17 @@ class ContextDictationService {
         .retryOnConnectionFailure(true)
         .build()
 
-    fun cancel() {
-        activeCall.getAndSet(null)?.cancel()
-    }
-
     fun shutdown() {
-        cancel()
+        http.dispatcher.cancelAll()
         http.connectionPool.evictAll()
         http.dispatcher.executorService.shutdown()
     }
 
-    fun transcribeContextNote(
+    suspend fun transcribeContextNote(
         pcm16k: ByteArray,
         keys: ApiKeysConfig,
     ): String {
+        coroutineContext.ensureActive()
         val clean = keys.trimmed()
         if (pcm16k.size < MIN_PCM_BYTES) {
             throw IllegalStateException("Hold a bit longer and speak")
@@ -52,14 +55,25 @@ class ContextDictationService {
             throw IllegalStateException("No speech detected")
         }
         val trimmed = PcmAudioUtils.trimSilence(pcm16k)
+        coroutineContext.ensureActive()
         return when {
-            clean.geminiApiKey.isNotBlank() -> transcribeWithGemini(trimmed, clean.geminiApiKey)
-            clean.groqApiKey.isNotBlank() -> transcribeWithGroq(trimmed, clean.groqApiKey)
+            clean.geminiApiKey.isNotBlank() -> {
+                if (!ApiKeysConfig.isValidHeaderToken(clean.geminiApiKey)) {
+                    throw IllegalStateException("Invalid Vertex AI API key format")
+                }
+                transcribeWithGemini(trimmed, clean.geminiApiKey)
+            }
+            clean.groqApiKey.isNotBlank() -> {
+                if (!ApiKeysConfig.isValidHeaderToken(clean.groqApiKey)) {
+                    throw IllegalStateException("Invalid Groq API key format")
+                }
+                transcribeWithGroq(trimmed, clean.groqApiKey)
+            }
             else -> throw IllegalStateException("Configure an API key first")
         }
     }
 
-    private fun transcribeWithGemini(pcm16k: ByteArray, apiKey: String): String {
+    private suspend fun transcribeWithGemini(pcm16k: ByteArray, apiKey: String): String {
         val wav = PcmAudioUtils.pcmToWav(pcm16k, 16_000)
         val audioB64 = Base64.encodeToString(wav, Base64.NO_WRAP)
 
@@ -102,21 +116,26 @@ class ContextDictationService {
                     .put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL")),
             )
 
-        val request = Request.Builder()
-            .url("$VERTEX_BASE/models/$GEMINI_MODEL:generateContent")
-            .header("x-goog-api-key", apiKey)
-            .header("Content-Type", "application/json; charset=utf-8")
-            .post(payload.toString().toRequestBody(JSON_MEDIA))
-            .build()
+        coroutineContext.ensureActive()
+        val request = try {
+            Request.Builder()
+                .url("$VERTEX_BASE/models/$GEMINI_MODEL:generateContent")
+                .header("x-goog-api-key", apiKey)
+                .header("Content-Type", "application/json; charset=utf-8")
+                .post(payload.toString().toRequestBody(JSON_MEDIA))
+                .build()
+        } catch (_: IllegalArgumentException) {
+            throw IllegalStateException("Invalid Vertex AI API key format")
+        }
 
         Log.i(TAG, "Gemini context dictation start wav=${wav.size}")
-        val raw = execute(request, "Vertex AI")
+        val raw = executeCancellable(request, "Vertex AI")
         val text = extractFirstGeminiText(raw).trim().trim('"')
         if (text.isBlank()) throw IllegalStateException("No speech detected")
         return text
     }
 
-    private fun transcribeWithGroq(pcm16k: ByteArray, apiKey: String): String {
+    private suspend fun transcribeWithGroq(pcm16k: ByteArray, apiKey: String): String {
         val wav = PcmAudioUtils.pcmToWav(pcm16k, 16_000)
         val body = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
@@ -127,37 +146,65 @@ class ContextDictationService {
             .addFormDataPart("file", "context.wav", wav.toRequestBody("audio/wav".toMediaType()))
             .build()
 
-        val request = Request.Builder()
-            .url(GROQ_STT_URL)
-            .header("Authorization", "Bearer $apiKey")
-            .post(body)
-            .build()
+        coroutineContext.ensureActive()
+        val request = try {
+            Request.Builder()
+                .url(GROQ_STT_URL)
+                .header("Authorization", "Bearer $apiKey")
+                .post(body)
+                .build()
+        } catch (_: IllegalArgumentException) {
+            throw IllegalStateException("Invalid Groq API key format")
+        }
 
         Log.i(TAG, "Groq context dictation start wav=${wav.size}")
-        val raw = execute(request, "Groq")
+        val raw = executeCancellable(request, "Groq")
         val text = JSONObject(raw).optString("text").trim()
         if (text.isBlank()) throw IllegalStateException("No speech detected")
         return text
     }
 
-    private fun execute(request: Request, label: String): String {
-        val call = http.newCall(request)
-        activeCall.set(call)
-        try {
-            call.execute().use { response ->
-                val raw = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val msg = try {
-                        JSONObject(raw).optJSONObject("error")?.optString("message")
-                    } catch (_: Throwable) {
-                        null
+    private suspend fun executeCancellable(request: Request, label: String): String {
+        coroutineContext.ensureActive()
+        return suspendCancellableCoroutine { cont ->
+            val call = http.newCall(request)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(
+                object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (!cont.isActive) return
+                        if (call.isCanceled()) {
+                            cont.resumeWithException(CancellationException("Context dictation cancelled"))
+                        } else {
+                            cont.resumeWithException(e)
+                        }
                     }
-                    throw IllegalStateException(msg?.ifBlank { null } ?: "$label HTTP ${response.code}")
-                }
-                return raw
-            }
-        } finally {
-            activeCall.compareAndSet(call, null)
+
+                    override fun onResponse(call: Call, response: Response) {
+                        response.use { res ->
+                            val raw = try {
+                                res.body?.string().orEmpty()
+                            } catch (t: Throwable) {
+                                if (cont.isActive) cont.resumeWithException(t)
+                                return
+                            }
+                            if (!cont.isActive) return
+                            if (!res.isSuccessful) {
+                                val msg = try {
+                                    JSONObject(raw).optJSONObject("error")?.optString("message")
+                                } catch (_: Throwable) {
+                                    null
+                                }
+                                cont.resumeWithException(
+                                    IllegalStateException(msg?.ifBlank { null } ?: "$label HTTP ${res.code}"),
+                                )
+                            } else {
+                                cont.resume(raw)
+                            }
+                        }
+                    }
+                },
+            )
         }
     }
 
@@ -185,6 +232,7 @@ class ContextDictationService {
         }
 
         internal fun isCancellation(t: Throwable): Boolean =
-            t is IOException && t.message?.contains("Canceled", ignoreCase = true) == true
+            t is CancellationException ||
+                (t is IOException && t.message?.contains("Canceled", ignoreCase = true) == true)
     }
 }

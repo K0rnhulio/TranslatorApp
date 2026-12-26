@@ -50,6 +50,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -142,6 +143,7 @@ fun ContextSheet(
                             .background(RecordingRed.copy(alpha = 0.14f))
                             .border(1.dp, RecordingRed.copy(alpha = 0.4f), RoundedCornerShape(999.dp))
                             .clickable {
+                                onCancelDictation()
                                 interlocutor = Interlocutor.AUTO
                                 situation = SituationPreset.NONE
                                 conversationContext = ""
@@ -240,6 +242,7 @@ fun ContextSheet(
                         }
                     }
                 },
+                onCancel = onCancelDictation,
             )
 
             if (!state.contextDictationError.isNullOrBlank()) {
@@ -266,7 +269,10 @@ fun ContextSheet(
                 trailingIcon = if (conversationContext.isNotEmpty()) {
                     {
                         IconButton(
-                            onClick = { conversationContext = "" },
+                            onClick = {
+                                onCancelDictation()
+                                conversationContext = ""
+                            },
                             modifier = Modifier.size(32.dp),
                         ) {
                             Icon(
@@ -409,8 +415,12 @@ private fun HoldToDictateContextBar(
     micLevel: Float,
     onStart: () -> Boolean,
     onStop: () -> Unit,
+    onCancel: () -> Unit,
 ) {
     val view = LocalView.current
+    val currentOnStart by rememberUpdatedState(onStart)
+    val currentOnStop by rememberUpdatedState(onStop)
+    val currentOnCancel by rememberUpdatedState(onCancel)
     var held by remember { mutableStateOf(false) }
     val active = isRecording || held
     val smoothLevel by animateFloatAsState(
@@ -444,24 +454,31 @@ private fun HoldToDictateContextBar(
             .border(1.5.dp, borderColor, RoundedCornerShape(12.dp))
             .pointerInput(isTranscribing) {
                 awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
+                    val down = awaitFirstDown(requireUnconsumed = false)
                     if (isTranscribing) {
                         waitForUpOrCancellation()
                         return@awaitEachGesture
                     }
-                    val started = onStart()
+                    val started = currentOnStart()
                     if (!started) {
                         waitForUpOrCancellation()
                         return@awaitEachGesture
                     }
+                    down.consume()
                     held = true
                     view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    var completed = false
                     try {
-                        waitForUpOrCancellation()
+                        val up = waitForUpOrCancellation()
+                        completed = up != null
                     } finally {
                         held = false
-                        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                        onStop()
+                        if (completed) {
+                            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                            currentOnStop()
+                        } else {
+                            currentOnCancel()
+                        }
                     }
                 }
             }

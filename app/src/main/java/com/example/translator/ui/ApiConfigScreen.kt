@@ -99,14 +99,17 @@ fun ApiConfigScreen(
         groqApiKey = groqApiKey,
         cartesiaApiKey = cartesiaApiKey,
     ).trimmed()
+    val validationError = draftSaved.validationError()
     val draftEffective = ApiKeysConfig.resolve(draftSaved, buildConfigKeys)
-    val canSave = canDismiss || draftEffective.hasAnyBackend
+    val canSave = validationError == null && (canDismiss || draftEffective.hasAnyBackend)
 
     fun readClipboard(): String? {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         val clip = clipboard?.primaryClip ?: return null
         if (clip.itemCount <= 0) return null
-        return clip.getItemAt(0).coerceToText(context)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        return clip.getItemAt(0).coerceToText(context)?.toString()
+            ?.let(ApiKeysConfig::sanitizeCredential)
+            ?.takeIf { it.isNotEmpty() }
     }
 
     Column(
@@ -178,7 +181,8 @@ fun ApiConfigScreen(
             }
         }
 
-        if (!errorBanner.isNullOrBlank()) {
+        val activeBanner = validationError ?: errorBanner
+        if (!activeBanner.isNullOrBlank()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -188,7 +192,7 @@ fun ApiConfigScreen(
                     .padding(12.dp),
             ) {
                 Text(
-                    text = errorBanner,
+                    text = activeBanner,
                     color = RecordingRed,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
@@ -240,7 +244,11 @@ fun ApiConfigScreen(
 
             KeyInputField(
                 label = "Cloud TTS API Key (Optional)",
-                helper = "Standard AIza… key for faster Neural2 / Chirp 3 voices. Leave blank to use Gemini TTS.",
+                helper = if (buildConfigKeys.googleCloudTtsKey.isNotBlank()) {
+                    "Build-time Cloud TTS key is active; paste a key here to override it."
+                } else {
+                    "Standard AIza… key for faster Neural2 / Chirp 3 voices. Leave blank to use Gemini TTS."
+                },
                 value = googleCloudTtsKey,
                 onValueChange = { googleCloudTtsKey = it },
                 placeholder = if (buildConfigKeys.googleCloudTtsKey.isNotBlank()) {
