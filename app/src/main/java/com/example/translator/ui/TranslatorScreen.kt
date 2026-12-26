@@ -8,41 +8,58 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.StopCircle
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -56,13 +73,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -71,12 +86,18 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.translator.backend.TranslationBackendKind
+import com.example.translator.model.BackendOption
 import com.example.translator.model.ConnectionState
 import com.example.translator.model.ConversationTurn
 import com.example.translator.model.Speaker
-import com.example.translator.model.TranslatorUiState
 import com.example.translator.model.Transcripts
+import com.example.translator.model.TranslationSettings
+import com.example.translator.model.TranslatorUiState
 import com.example.translator.model.TurnPhase
+import com.example.translator.model.VietnameseTone
+import com.example.translator.model.VoiceGender
+import com.example.translator.model.VoiceQuality
 import com.example.translator.session.TranslatorViewModel
 import com.example.translator.ui.theme.CenterBar
 import com.example.translator.ui.theme.EnglishAccent
@@ -97,6 +118,7 @@ fun TranslatorRoute(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    var showSettings by remember { mutableStateOf(false) }
     var hasMicPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(
@@ -146,9 +168,21 @@ fun TranslatorRoute(
                 state = state,
                 onPress = viewModel::onPress,
                 onRelease = viewModel::onRelease,
+                onReplayLast = viewModel::replayLast,
+                onCancelTurn = viewModel::cancelActiveTurn,
                 onClearHistory = viewModel::clearHistory,
+                onOpenSettings = { showSettings = true },
             )
         }
+    }
+
+    if (showSettings) {
+        SettingsSheet(
+            state = state,
+            onSelectBackend = viewModel::selectBackend,
+            onUpdateSettings = viewModel::updateSettings,
+            onDismiss = { showSettings = false },
+        )
     }
 }
 
@@ -157,7 +191,10 @@ private fun DualSurface(
     state: TranslatorUiState,
     onPress: (Speaker) -> Boolean,
     onRelease: (Speaker) -> Unit,
+    onReplayLast: () -> Unit,
+    onCancelTurn: () -> Unit,
     onClearHistory: () -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
@@ -179,7 +216,10 @@ private fun DualSurface(
         )
         CenterStatusBar(
             state = state,
+            onReplayLast = onReplayLast,
+            onCancelTurn = onCancelTurn,
             onClearHistory = onClearHistory,
+            onOpenSettings = onOpenSettings,
             modifier = Modifier.fillMaxWidth(),
         )
         ConversationPane(
@@ -208,7 +248,9 @@ private fun ConversationPane(
     val locked = state.isLocked(speaker)
     val isRecording = state.phase == TurnPhase.RECORDING && state.activeSpeaker == speaker
     val isProcessing = state.phase == TurnPhase.PROCESSING && state.activeSpeaker == speaker
-    val isPlayingHere = state.phase == TurnPhase.PLAYING && state.activeSpeaker != speaker && state.activeSpeaker != null
+    val isPlayingHere = state.phase == TurnPhase.PLAYING &&
+        state.activeSpeaker != speaker &&
+        state.activeSpeaker != null
     val accent = if (speaker == Speaker.ENGLISH) EnglishAccent else VietnameseAccent
     val surface = if (speaker == Speaker.ENGLISH) EnglishSurface else VietnameseSurface
     val language = if (speaker == Speaker.ENGLISH) "ENGLISH" else "TIẾNG VIỆT"
@@ -219,10 +261,20 @@ private fun ConversationPane(
     val playingHint = if (speaker == Speaker.ENGLISH) "Playing translation" else "Đang phát bản dịch"
     val connectingHint = if (speaker == Speaker.ENGLISH) "Connecting…" else "Đang kết nối…"
     val errorHint = state.errorMessage
-        ?: if (speaker == Speaker.ENGLISH) "Can't reach Gemini" else "Không kết nối được Gemini"
+        ?: if (speaker == Speaker.ENGLISH) "Can't reach translator" else "Không kết nối được dịch vụ"
     val lockedHint = if (speaker == Speaker.ENGLISH) "Wait…" else "Chờ…"
     val showRecording = isRecording || held
 
+    val smoothLevel by animateFloatAsState(
+        targetValue = if (showRecording) state.micLevel else 0f,
+        animationSpec = tween(durationMillis = 80),
+        label = "micLevel",
+    )
+    val borderWidth by animateDpAsState(
+        targetValue = if (showRecording) (3.dp + (smoothLevel * 2.5f).dp) else 3.dp,
+        animationSpec = tween(durationMillis = 80),
+        label = "borderWidth",
+    )
     val borderColor by animateColorAsState(
         targetValue = when {
             showRecording -> RecordingRed
@@ -233,7 +285,7 @@ private fun ConversationPane(
         label = "border",
     )
     val pulse by rememberInfiniteTransition(label = "pulse").animateFloat(
-        initialValue = 0.45f,
+        initialValue = 0.55f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = tween(650, easing = LinearEasing),
@@ -248,7 +300,11 @@ private fun ConversationPane(
             .then(if (rotated) Modifier.rotate(180f) else Modifier)
             .padding(10.dp)
             .clip(RoundedCornerShape(18.dp))
-            .border(3.dp, borderColor.copy(alpha = if (showRecording) pulse else 1f), RoundedCornerShape(18.dp)),
+            .border(
+                borderWidth,
+                borderColor.copy(alpha = if (showRecording) (pulse.coerceAtLeast(0.65f + smoothLevel * 0.35f)) else 1f),
+                RoundedCornerShape(18.dp),
+            ),
     ) {
         Column(
             modifier = Modifier
@@ -264,6 +320,10 @@ private fun ConversationPane(
                     fontSize = 13.sp,
                 )
                 Spacer(Modifier.weight(1f))
+                if (showRecording) {
+                    MicLevelBars(level = smoothLevel)
+                    Spacer(Modifier.width(8.dp))
+                }
                 StatusChip(
                     isRecording = showRecording,
                     isProcessing = isProcessing,
@@ -280,9 +340,10 @@ private fun ConversationPane(
                     .fillMaxWidth(),
             )
             Spacer(Modifier.height(8.dp))
+            val activeError = state.errorMessage
             val hint = when {
                 showRecording -> recordingHint
-                !state.errorMessage.isNullOrBlank() -> state.errorMessage ?: connectingHint
+                !activeError.isNullOrBlank() -> activeError
                 isProcessing -> processingHint
                 isPlayingHere -> playingHint
                 state.connection == ConnectionState.ERROR -> errorHint
@@ -297,6 +358,8 @@ private fun ConversationPane(
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.fillMaxWidth(),
                 textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         if (locked && !showRecording && !isProcessing && !isPlayingHere) {
@@ -306,6 +369,7 @@ private fun ConversationPane(
                     .background(LockedDim),
             )
         }
+        // Full-pane PTT overlay MUST stay the last child so LazyColumn never steals touches.
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -329,6 +393,26 @@ private fun ConversationPane(
                     }
                 },
         )
+    }
+}
+
+@Composable
+private fun MicLevelBars(level: Float) {
+    val heights = listOf(0.45f, 0.85f, 1.0f, 0.7f, 0.4f)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        for (factor in heights) {
+            val h = (4f + 14f * (level * factor).coerceIn(0f, 1f)).dp
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(h)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(RecordingRed),
+            )
+        }
     }
 }
 
@@ -403,7 +487,10 @@ private fun TurnCard(
 @Composable
 private fun CenterStatusBar(
     state: TranslatorUiState,
+    onReplayLast: () -> Unit,
+    onCancelTurn: () -> Unit,
     onClearHistory: () -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val dotColor = when (state.connection) {
@@ -414,53 +501,297 @@ private fun CenterStatusBar(
     }
     val enStatus = englishStatus(state)
     val viStatus = vietnameseStatus(state)
+    val canCancel = state.phase == TurnPhase.PROCESSING || state.phase == TurnPhase.PLAYING
+
     Row(
         modifier = modifier
-            .height(52.dp)
+            .height(54.dp)
             .background(CenterBar)
             .combinedClickable(
                 onClick = {},
                 onLongClick = {
-                    if (state.history.isNotEmpty()) onClearHistory()
+                    if (state.history.isNotEmpty() && state.phase == TurnPhase.IDLE) {
+                        onClearHistory()
+                    }
                 },
             )
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(text = enStatus, color = EnglishAccent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = enStatus,
+            color = EnglishAccent,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             Box(
                 Modifier
                     .size(8.dp)
                     .clip(CircleShape)
                     .background(dotColor),
             )
-            Spacer(Modifier.width(8.dp))
-            val latency = state.errorMessage?.take(40)
+            Spacer(Modifier.width(4.dp))
+            val centerLabel = state.errorMessage?.take(26)
                 ?: state.lastLatencyMs?.let { "${it} ms" }
                 ?: when (state.connection) {
-                    ConnectionState.READY -> "Ready"
+                    ConnectionState.READY -> state.backendLabel.ifBlank { "Ready" }
                     ConnectionState.CONNECTING, ConnectionState.RECONNECTING -> "Connecting"
                     ConnectionState.ERROR -> "Error"
                     ConnectionState.DISCONNECTED -> "Offline"
                 }
-            Text(text = latency, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            if (state.history.isNotEmpty()) {
+            Text(
+                text = centerLabel,
+                color = TextPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (canCancel) {
                 IconButton(
-                    onClick = onClearHistory,
+                    onClick = onCancelTurn,
                     modifier = Modifier.size(32.dp),
                 ) {
                     Icon(
-                        Icons.Filled.DeleteSweep,
-                        contentDescription = "Clear conversation",
-                        tint = TextMuted,
-                        modifier = Modifier.size(18.dp),
+                        Icons.Filled.StopCircle,
+                        contentDescription = "Cancel",
+                        tint = RecordingRed,
+                        modifier = Modifier.size(20.dp),
                     )
+                }
+            } else {
+                if (state.canReplay && state.phase == TurnPhase.IDLE) {
+                    IconButton(
+                        onClick = onReplayLast,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.Replay,
+                            contentDescription = "Replay last translation",
+                            tint = PlayingTeal,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                if (state.history.isNotEmpty() && state.phase == TurnPhase.IDLE) {
+                    IconButton(
+                        onClick = onClearHistory,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.DeleteSweep,
+                            contentDescription = "Clear conversation",
+                            tint = TextMuted,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                if (state.phase == TurnPhase.IDLE) {
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.Tune,
+                            contentDescription = "Settings",
+                            tint = TextMuted,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
         }
-        Text(text = viStatus, color = VietnameseAccent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            text = viStatus,
+            color = VietnameseAccent,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun SettingsSheet(
+    state: TranslatorUiState,
+    onSelectBackend: (TranslationBackendKind) -> Unit,
+    onUpdateSettings: (TranslationSettings) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = CenterBar,
+        contentColor = TextPrimary,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(
+                text = "Translator Settings",
+                color = TextPrimary,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Bold,
+            )
+
+            SectionTitle("Translation Engine")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                state.availableBackends.forEach { option ->
+                    BackendCard(
+                        option = option,
+                        selected = option.kind == state.backendKind,
+                        onClick = { if (option.configured) onSelectBackend(option.kind) },
+                    )
+                }
+            }
+
+            SectionTitle("Vietnamese Tone & Pronouns")
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                VietnameseTone.entries.forEach { tone ->
+                    val selected = state.settings.tone == tone
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onUpdateSettings(state.settings.copy(tone = tone)) },
+                        label = { Text(tone.label, fontSize = 13.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = VietnameseAccent.copy(alpha = 0.22f),
+                            selectedLabelColor = VietnameseAccent,
+                            labelColor = TextMuted,
+                        ),
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SectionTitle("Voice")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        VoiceGender.entries.forEach { gender ->
+                            FilterChip(
+                                selected = state.settings.voiceGender == gender,
+                                onClick = { onUpdateSettings(state.settings.copy(voiceGender = gender)) },
+                                label = { Text(gender.label, fontSize = 13.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = EnglishAccent.copy(alpha = 0.22f),
+                                    selectedLabelColor = EnglishAccent,
+                                    labelColor = TextMuted,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+
+            SectionTitle("Voice Quality")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                VoiceQuality.entries.forEach { quality ->
+                    FilterChip(
+                        selected = state.settings.voiceQuality == quality,
+                        onClick = { onUpdateSettings(state.settings.copy(voiceQuality = quality)) },
+                        label = { Text(quality.label, fontSize = 13.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = PlayingTeal.copy(alpha = 0.22f),
+                            selectedLabelColor = PlayingTeal,
+                            labelColor = TextMuted,
+                        ),
+                    )
+                }
+            }
+
+            SectionTitle("Speech Speed")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val speeds = listOf(0.9f to "0.9x", 1.0f to "1.0x", 1.15f to "1.15x")
+                speeds.forEach { (speed, label) ->
+                    val selected = kotlin.math.abs(state.settings.speechSpeed - speed) < 0.03f
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onUpdateSettings(state.settings.copy(speechSpeed = speed)) },
+                        label = { Text(label, fontSize = 13.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = PlayingTeal.copy(alpha = 0.22f),
+                            selectedLabelColor = PlayingTeal,
+                            labelColor = TextMuted,
+                        ),
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text = text.uppercase(),
+        color = TextMuted,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 1.sp,
+    )
+}
+
+@Composable
+private fun BackendCard(
+    option: BackendOption,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val borderColor = when {
+        selected -> PlayingTeal
+        option.configured -> Color.White.copy(alpha = 0.12f)
+        else -> Color.White.copy(alpha = 0.05f)
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) PlayingTeal.copy(alpha = 0.10f) else TableBg)
+            .border(1.5.dp, borderColor, RoundedCornerShape(12.dp))
+            .clickable(enabled = option.configured, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = option.title,
+                color = if (option.configured) TextPrimary else TextMuted.copy(alpha = 0.55f),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = if (option.configured) option.subtitle else "API key not configured in local.properties",
+                color = TextMuted.copy(alpha = if (option.configured) 0.9f else 0.5f),
+                fontSize = 12.sp,
+            )
+        }
+        if (selected) {
+            Icon(
+                Icons.Filled.CheckCircle,
+                contentDescription = "Selected",
+                tint = PlayingTeal,
+                modifier = Modifier.size(20.dp),
+            )
+        }
     }
 }
 
@@ -534,7 +865,7 @@ private fun ApiKeyMissing(detail: String) {
         Spacer(Modifier.height(12.dp))
         Text(
             detail.ifBlank {
-                "Put GROQ_API_KEY and CARTESIA_API_KEY in local.properties, then rebuild."
+                "Put GEMINI_API_KEY (and optional GOOGLE_CLOUD_TTS_KEY) in local.properties, then rebuild."
             },
             color = TextMuted,
             fontSize = 16.sp,

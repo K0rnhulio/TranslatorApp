@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class DuplexAudioEngine(
     onCapture: (ByteArray) -> Unit,
+    onCaptureLevel: (Float) -> Unit = {},
     onFirstPlayback: () -> Unit,
     onPlaybackFinished: () -> Unit,
 ) {
@@ -21,7 +22,10 @@ class DuplexAudioEngine(
     @Volatile
     private var playerStarted = false
 
-    private val recorder = PcmRecorder(onCapture)
+    private val recorder = PcmRecorder(
+        onChunk = onCapture,
+        onLevel = onCaptureLevel,
+    )
     private val player = PcmPlayer(
         onFirstAudio = onFirstPlayback,
         onPlaybackFinished = onPlaybackFinished,
@@ -37,7 +41,7 @@ class DuplexAudioEngine(
         playerStarted = false
         clipBuffer.clear()
         bufferedBytes.set(0)
-        player.beginTurn()
+        player.beginTurn(flushHardware = false)
         recorder.setForwarding(true)
     }
 
@@ -66,12 +70,12 @@ class DuplexAudioEngine(
         player.markGenerationComplete()
     }
 
-    fun cancelPlayback() {
+    fun cancelPlayback(flushHardware: Boolean = false) {
         playbackLive = false
         playerStarted = false
         clipBuffer.clear()
         bufferedBytes.set(0)
-        player.beginTurn()
+        player.beginTurn(flushHardware = flushHardware)
     }
 
     fun release() {

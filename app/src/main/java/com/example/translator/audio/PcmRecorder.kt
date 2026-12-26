@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class PcmRecorder(
     private val onChunk: (ByteArray) -> Unit,
+    private val onLevel: (Float) -> Unit = {},
 ) {
     @Volatile
     private var recording = false
@@ -39,10 +40,12 @@ class PcmRecorder(
 
     fun setForwarding(enabled: Boolean) {
         forwarding.set(enabled)
+        if (!enabled) onLevel(0f)
     }
 
     fun stop() {
         forwarding.set(false)
+        onLevel(0f)
         recording = false
         thread?.join(500)
         thread = null
@@ -92,7 +95,9 @@ class PcmRecorder(
             while (recording) {
                 val read = record.read(buffer, 0, buffer.size)
                 if (read > 0 && recording && forwarding.get()) {
-                    onChunk(buffer.copyOf(read))
+                    val copy = buffer.copyOf(read)
+                    onLevel(PcmAudioUtils.rmsNormalized(copy))
+                    onChunk(copy)
                 } else if (read < 0) {
                     Log.w(TAG, "AudioRecord read error: $read")
                     break

@@ -13,6 +13,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * Persistent 16-bit mono stream player. The AudioTrack stays open across turns
  * so capture and playback can run at the same time. PCM is never written to disk.
+ *
+ * Uses USAGE_VOICE_COMMUNICATION (required on Vivo X200 Ultra under MODE_IN_COMMUNICATION).
  */
 class PcmPlayer(
     private val onFirstAudio: () -> Unit,
@@ -22,6 +24,7 @@ class PcmPlayer(
     private val generationComplete = AtomicBoolean(false)
     private val firstAudioEmitted = AtomicBoolean(false)
     private val finishedEmitted = AtomicBoolean(false)
+    private val flushRequested = AtomicBoolean(false)
 
     @Volatile
     private var running = false
@@ -42,9 +45,12 @@ class PcmPlayer(
         }, "pcm-player").also { it.start() }
     }
 
-    fun beginTurn() {
+    fun beginTurn(flushHardware: Boolean = false) {
         queue.clear()
         resetTurnFlags()
+        if (flushHardware) {
+            flushRequested.set(true)
+        }
     }
 
     fun enqueue(pcm: ByteArray) {
@@ -81,29 +87,66 @@ class PcmPlayer(
             created.setVolume(AudioTrack.getMaxVolume())
             created.play()
             var quietSince = 0L
+            var headReachedSince = 0L
+            var turnStartHead = 0L
+            var turnFramesWritten = 0L
+
             while (running) {
+                if (flushRequested.compareAndSet(true, false)) {
+                    try {
+                        created.pause()
+                        created.flush()
+                        created.play()
+                    } catch (_: Throwable) {
+                    }
+                    quietSince = 0L
+                    headReachedSince = 0L
+                    turnFramesWritten = 0L
+                }
+
                 val chunk = try {
-                    queue.poll(40, TimeUnit.MILLISECONDS)
+                    queue.poll(10, TimeUnit.MILLISECONDS)
                 } catch (_: InterruptedException) {
                     break
                 }
                 if (chunk != null) {
                     quietSince = 0L
+                    headReachedSince = 0L
                     if (firstAudioEmitted.compareAndSet(false, true)) {
+                        turnStartHead = created.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+                        turnFramesWritten = 0L
                         onFirstAudio()
                     }
-                    created.write(chunk, 0, chunk.size)
+                    val written = created.write(chunk, 0, chunk.size)
+                    if (written > 0) {
+                        turnFramesWritten += (written / 2).toLong()
+                    }
                 } else if (generationComplete.get() && queue.isEmpty()) {
                     val now = SystemClock.elapsedRealtime()
-                    if (quietSince == 0L) {
-                        quietSince = now
-                    } else if (now - quietSince >= 800L) {
+                    if (quietSince == 0L) quietSince = now
+                    val currentHead = created.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+                    val playedFrames = (currentHead - turnStartHead).coerceAtLeast(0L)
+                    val hardwareDone = turnFramesWritten == 0L || playedFrames >= turnFramesWritten
+
+                    if (hardwareDone) {
+                        if (headReachedSince == 0L) headReachedSince = now
+                        if (now - headReachedSince >= TAIL_MARGIN_MS) {
+                            emitFinished()
+                            generationComplete.set(false)
+                            quietSince = 0L
+                            headReachedSince = 0L
+                            turnFramesWritten = 0L
+                        }
+                    } else if (now - quietSince >= QUIET_FALLBACK_MS) {
                         emitFinished()
                         generationComplete.set(false)
                         quietSince = 0L
+                        headReachedSince = 0L
+                        turnFramesWritten = 0L
                     }
                 } else {
                     quietSince = 0L
+                    headReachedSince = 0L
                 }
             }
         } catch (t: Throwable) {
@@ -176,5 +219,9 @@ class PcmPlayer(
     companion object {
         private const val TAG = "PcmPlayer"
         const val SAMPLE_RATE_24K = 24_000
+        // Acoustic tail safety margin once AudioTrack head reaches written frames.
+        private const val TAIL_MARGIN_MS = 180L
+        // Upper-bound quiet fallback if a device HAL stalls playbackHeadPosition.
+        private const val QUIET_FALLBACK_MS = 800L
     }
 }

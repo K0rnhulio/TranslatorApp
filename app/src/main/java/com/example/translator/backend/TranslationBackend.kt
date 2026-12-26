@@ -1,26 +1,29 @@
 package com.example.translator.backend
 
+import com.example.translator.model.ConversationTurn
 import com.example.translator.model.Speaker
+import com.example.translator.model.TranslationSettings
 
 /**
  * Swap point for the translation pipeline.
  *
- * v1: [GeminiLiveBackend] (native audio-to-audio).
- * Later: [com.example.translator.backend.groq.GroqCascadeBackend]
- * (Whisper Turbo → Qwen-2.5-32B → TTS) or an on-device backend.
- *
- * The session layer must depend only on this type — never on Gemini or Groq APIs.
+ * The session layer depends only on this interface — never on Google, Gemini,
+ * Groq, or Cartesia APIs directly.
  */
 interface TranslationBackend {
     val id: String
+    val displayName: String get() = id
     val isConfigured: Boolean
     val configurationHint: String
     val isReady: Boolean
 
     fun connect()
+    fun updateContext(history: List<ConversationTurn>, settings: TranslationSettings) {}
     fun beginUtterance(source: Speaker)
     fun sendPcm16k(pcm: ByteArray)
     fun endUtterance()
+    /** Abort any in-flight utterance/network call immediately. */
+    fun cancelTurn() {}
     /** Open a replacement session in the background; keep the current one until it is ready. */
     fun rotateSession() {}
     fun notifyIdle() {}

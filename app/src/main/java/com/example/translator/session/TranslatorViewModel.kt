@@ -1,6 +1,7 @@
 package com.example.translator.session
 
 import android.app.Application
+import android.content.Context
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -8,30 +9,53 @@ import com.example.translator.audio.DuplexAudioEngine
 import com.example.translator.audio.Speakerphone
 import com.example.translator.backend.TranslationBackend
 import com.example.translator.backend.TranslationBackendFactory
+import com.example.translator.backend.TranslationBackendKind
 import com.example.translator.backend.TranslationBackendListener
 import com.example.translator.model.ConnectionState
 import com.example.translator.model.ConversationTurn
 import com.example.translator.model.Speaker
 import com.example.translator.model.Transcripts
+import com.example.translator.model.TranslationSettings
 import com.example.translator.model.TranslatorUiState
 import com.example.translator.model.TurnPhase
+import com.example.translator.model.VietnameseTone
+import com.example.translator.model.VoiceGender
+import com.example.translator.model.VoiceQuality
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 class TranslatorViewModel(application: Application) : AndroidViewModel(application) {
+    private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val speakerphone = Speakerphone(application)
-    private val backend: TranslationBackend = TranslationBackendFactory.create(BackendEvents())
     private val touchOwner = AtomicReference<Speaker?>(null)
+    private val receivedAudioThisTurn = AtomicBoolean(false)
+
+    // In-memory only replay cache (never touches disk)
+    private val replayLock = Any()
+    private val currentTurnAudio = ByteArrayOutputStream()
+    @Volatile private var lastReplayPcm: ByteArray? = null
+    @Volatile private var lastReplaySpeaker: Speaker? = null
+    @Volatile private var replaying = false
+
+    private var selectedKind: TranslationBackendKind = loadInitialBackendKind()
+    private var currentSettings: TranslationSettings = loadSettings()
+    private var backend: TranslationBackend =
+        TranslationBackendFactory.create(BackendEvents(), selectedKind)
 
     private val audio = DuplexAudioEngine(
         onCapture = { pcm -> backend.sendPcm16k(pcm) },
+        onCaptureLevel = { level ->
+            _state.update { if (it.phase == TurnPhase.RECORDING) it.copy(micLevel = level) else it }
+        },
         onFirstPlayback = {
-            val latency = elapsedSinceRelease()
+            val latency = if (replaying) null else elapsedSinceRelease()
             _state.update {
                 it.copy(
                     phase = TurnPhase.PLAYING,
@@ -45,7 +69,13 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
     )
 
     private val _state = MutableStateFlow(
-        TranslatorUiState(hasApiKey = backend.isConfigured),
+        TranslatorUiState(
+            hasApiKey = backend.isConfigured,
+            backendKind = selectedKind,
+            backendLabel = backend.displayName,
+            availableBackends = TranslationBackendFactory.availableOptions(),
+            settings = currentSettings,
+        ),
     )
     val state: StateFlow<TranslatorUiState> = _state
 
@@ -56,6 +86,10 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
     private var turnsOnSession = 0
     private var releaseAtElapsed = 0L
     private var userEndedSession = false
+
+    init {
+        backend.updateContext(emptyList(), currentSettings)
+    }
 
     fun startSession() {
         if (!backend.isConfigured) {
@@ -86,7 +120,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
     fun stopSession() {
         userEndedSession = true
         reconnectJob?.cancel()
-        abortTurn(resetToIdle = true)
+        abortTurn(resetToIdle = true, flushHardware = true)
         backend.disconnect()
         audio.release()
         speakerphone.release()
@@ -97,6 +131,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
                 connectionDetail = "",
                 phase = TurnPhase.IDLE,
                 activeSpeaker = null,
+                micLevel = 0f,
             )
         }
     }
@@ -108,12 +143,17 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         if (!touchOwner.compareAndSet(null, side)) return false
 
         releaseAtElapsed = 0L
+        replaying = false
+        receivedAudioThisTurn.set(false)
+        synchronized(replayLock) { currentTurnAudio.reset() }
+        backend.updateContext(snapshot.history, currentSettings)
         _state.update {
             it.copy(
                 phase = TurnPhase.RECORDING,
                 activeSpeaker = side,
                 liveSourceText = "",
                 liveTranslatedText = "",
+                micLevel = 0f,
                 errorMessage = null,
             )
         }
@@ -139,24 +179,102 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         audio.startPlayback()
         backend.endUtterance()
         touchOwner.compareAndSet(side, null)
-        _state.update { it.copy(phase = TurnPhase.PROCESSING) }
+        _state.update { it.copy(phase = TurnPhase.PROCESSING, micLevel = 0f) }
         startIdleFallback()
     }
 
+    fun cancelActiveTurn() {
+        if (_state.value.phase == TurnPhase.IDLE) return
+        backend.cancelTurn()
+        abortTurn(resetToIdle = true, flushHardware = true)
+        backend.notifyIdle()
+    }
+
+    fun replayLast() {
+        val snapshot = _state.value
+        if (snapshot.phase != TurnPhase.IDLE) return
+        val cached = lastReplayPcm ?: return
+        if (cached.isEmpty()) return
+        replaying = true
+        releaseAtElapsed = 0L
+        _state.update {
+            it.copy(
+                phase = TurnPhase.PLAYING,
+                activeSpeaker = lastReplaySpeaker,
+                errorMessage = null,
+            )
+        }
+        audio.cancelPlayback(flushHardware = true)
+        audio.startPlayback()
+        audio.play(cached)
+        audio.markPlaybackComplete()
+        startIdleFallback()
+    }
+
+    fun selectBackend(kind: TranslationBackendKind) {
+        if (kind == selectedKind) return
+        val option = TranslationBackendFactory.availableOptions().firstOrNull { it.kind == kind }
+        if (option == null || !option.configured) return
+
+        reconnectJob?.cancel()
+        abortTurn(resetToIdle = true, flushHardware = true)
+        backend.shutdown()
+
+        selectedKind = kind
+        prefs.edit().putString(KEY_BACKEND, kind.name).apply()
+        turnsOnSession = 0
+
+        backend = TranslationBackendFactory.create(BackendEvents(), selectedKind)
+        backend.updateContext(_state.value.history, currentSettings)
+        _state.update {
+            it.copy(
+                hasApiKey = backend.isConfigured,
+                backendKind = selectedKind,
+                backendLabel = backend.displayName,
+                connection = ConnectionState.DISCONNECTED,
+                connectionDetail = "",
+                errorMessage = null,
+            )
+        }
+        if (!userEndedSession && backend.isConfigured) {
+            connect(resetAttempts = true)
+        }
+    }
+
+    fun updateSettings(settings: TranslationSettings) {
+        currentSettings = settings
+        prefs.edit()
+            .putString(KEY_TONE, settings.tone.name)
+            .putString(KEY_GENDER, settings.voiceGender.name)
+            .putString(KEY_QUALITY, settings.voiceQuality.name)
+            .putFloat(KEY_SPEED, settings.speechSpeed)
+            .apply()
+        backend.updateContext(_state.value.history, settings)
+        _state.update { it.copy(settings = settings) }
+    }
+
     fun clearHistory() {
+        synchronized(replayLock) { currentTurnAudio.reset() }
+        lastReplayPcm = null
+        lastReplaySpeaker = null
+        backend.updateContext(emptyList(), currentSettings)
         _state.update {
             it.copy(
                 history = emptyList(),
                 lastLatencyMs = null,
                 liveSourceText = "",
                 liveTranslatedText = "",
+                canReplay = false,
+                errorMessage = null,
             )
         }
     }
 
     fun onLeaveForeground() {
-        abortTurn(resetToIdle = true)
+        backend.cancelTurn()
+        abortTurn(resetToIdle = true, flushHardware = true)
         audio.release()
+        speakerphone.release()
         touchOwner.set(null)
     }
 
@@ -171,7 +289,8 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         userEndedSession = true
         reconnectJob?.cancel()
         idleFallbackJob?.cancel()
-        abortTurn(resetToIdle = false)
+        abortTurn(resetToIdle = false, flushHardware = true)
+        lastReplayPcm = null
         backend.shutdown()
         audio.release()
         speakerphone.release()
@@ -181,7 +300,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
     private fun connect(resetAttempts: Boolean, abortActiveTurn: Boolean = true) {
         if (userEndedSession || !backend.isConfigured) return
         if (resetAttempts) reconnectAttempt = 0
-        if (abortActiveTurn) abortTurn(resetToIdle = true)
+        if (abortActiveTurn) abortTurn(resetToIdle = true, flushHardware = false)
         backend.connect()
     }
 
@@ -251,12 +370,14 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         override fun onAudio(pcm: ByteArray, sampleRateHz: Int) {
             val snapshot = _state.value
             if (snapshot.phase == TurnPhase.IDLE) return
+            receivedAudioThisTurn.set(true)
+            synchronized(replayLock) { currentTurnAudio.write(pcm) }
             audio.startPlayback()
             audio.play(pcm)
         }
 
         override fun onInterrupted() {
-            audio.cancelPlayback()
+            audio.cancelPlayback(flushHardware = true)
             if (_state.value.phase == TurnPhase.PLAYING) {
                 finishTurn(latencyMs = _state.value.lastLatencyMs)
             }
@@ -270,10 +391,12 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
             audio.startPlayback()
             audio.markPlaybackComplete()
             val snapshot = _state.value
-            if (snapshot.phase == TurnPhase.PROCESSING && snapshot.liveTranslatedText.isBlank()) {
+            // If no audio was produced (empty speech OR TTS failure after MT succeeded),
+            // unlock cleanly instead of hanging for the 10 s idle fallback.
+            if (snapshot.phase == TurnPhase.PROCESSING && !receivedAudioThisTurn.get()) {
                 viewModelScope.launch {
-                    delay(400)
-                    if (_state.value.phase == TurnPhase.PROCESSING) {
+                    delay(300)
+                    if (_state.value.phase == TurnPhase.PROCESSING && !receivedAudioThisTurn.get()) {
                         finishTurn(latencyMs = elapsedSinceRelease())
                     }
                 }
@@ -286,9 +409,10 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         override fun onError(message: String) {
-            val friendly = friendlyError(message)
+            val friendly = friendlyError(message, backend.displayName)
             val fatal = friendly.contains("API key", ignoreCase = true) ||
-                friendly.contains("credits", ignoreCase = true)
+                friendly.contains("credits", ignoreCase = true) ||
+                friendly.contains("billing", ignoreCase = true)
             if (fatal) reconnectJob?.cancel()
             _state.update {
                 it.copy(
@@ -308,18 +432,37 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         val snapshot = _state.value
         if (snapshot.phase == TurnPhase.IDLE && snapshot.activeSpeaker == null) return
         idleFallbackJob?.cancel()
-        commitTurnIfNeeded(latencyMs)
-        audio.cancelPlayback()
+
+        val wasReplaying = replaying
+        replaying = false
+
+        if (!wasReplaying) {
+            val capturedAudio = synchronized(replayLock) {
+                val bytes = currentTurnAudio.toByteArray()
+                currentTurnAudio.reset()
+                bytes
+            }
+            if (capturedAudio.isNotEmpty()) {
+                lastReplayPcm = capturedAudio
+                lastReplaySpeaker = snapshot.activeSpeaker
+            }
+            commitTurnIfNeeded(latencyMs)
+        }
+
+        audio.cancelPlayback(flushHardware = false)
         _state.update {
             it.copy(
                 phase = TurnPhase.IDLE,
                 activeSpeaker = null,
                 liveSourceText = "",
                 liveTranslatedText = "",
+                micLevel = 0f,
+                canReplay = lastReplayPcm != null,
             )
         }
+        backend.updateContext(_state.value.history, currentSettings)
         backend.notifyIdle()
-        refreshSessionIfNeeded()
+        if (!wasReplaying) refreshSessionIfNeeded()
     }
 
     private fun commitTurnIfNeeded(latencyMs: Long? = _state.value.lastLatencyMs) {
@@ -342,10 +485,13 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    private fun abortTurn(resetToIdle: Boolean) {
+    private fun abortTurn(resetToIdle: Boolean, flushHardware: Boolean) {
         idleFallbackJob?.cancel()
+        replaying = false
+        receivedAudioThisTurn.set(false)
+        synchronized(replayLock) { currentTurnAudio.reset() }
         audio.stopUtterance()
-        audio.cancelPlayback()
+        audio.cancelPlayback(flushHardware = flushHardware)
         touchOwner.set(null)
         if (resetToIdle) {
             _state.update {
@@ -354,6 +500,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
                     activeSpeaker = null,
                     liveSourceText = "",
                     liveTranslatedText = "",
+                    micLevel = 0f,
                 )
             }
         }
@@ -380,20 +527,61 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         return (SystemClock.elapsedRealtime() - releaseAtElapsed).coerceAtLeast(0L)
     }
 
-    private fun friendlyError(message: String): String {
-        val lower = message.lowercase()
-        return when {
-            lower.contains("credit") || lower.contains("prepayment") || lower.contains("billing") ->
-                "Gemini credits empty — add billing in AI Studio"
-            lower.contains("api_key") || lower.contains("api key") || lower.contains("403") ||
-                lower.contains("401") ->
-                "Gemini API key rejected"
-            else -> message
+    private fun loadInitialBackendKind(): TranslationBackendKind {
+        val options = TranslationBackendFactory.availableOptions()
+        val savedName = prefs.getString(KEY_BACKEND, null)
+        val saved = savedName?.let {
+            runCatching { TranslationBackendKind.valueOf(it) }.getOrNull()
         }
+        if (saved != null && options.any { it.kind == saved && it.configured }) {
+            return saved
+        }
+        val defaultKind = TranslationBackendFactory.kind
+        if (options.any { it.kind == defaultKind && it.configured }) {
+            return defaultKind
+        }
+        return options.firstOrNull { it.configured }?.kind ?: defaultKind
+    }
+
+    private fun loadSettings(): TranslationSettings {
+        val tone = prefs.getString(KEY_TONE, null)?.let {
+            runCatching { VietnameseTone.valueOf(it) }.getOrNull()
+        } ?: VietnameseTone.AUTO
+        val gender = prefs.getString(KEY_GENDER, null)?.let {
+            runCatching { VoiceGender.valueOf(it) }.getOrNull()
+        } ?: VoiceGender.FEMALE
+        val quality = prefs.getString(KEY_QUALITY, null)?.let {
+            runCatching { VoiceQuality.valueOf(it) }.getOrNull()
+        } ?: VoiceQuality.FAST
+        val speed = prefs.getFloat(KEY_SPEED, 1.0f).coerceIn(0.8f, 1.3f)
+        return TranslationSettings(
+            tone = tone,
+            voiceGender = gender,
+            voiceQuality = quality,
+            speechSpeed = speed,
+        )
     }
 
     companion object {
+        private const val PREFS_NAME = "translator_prefs"
+        private const val KEY_BACKEND = "backend_kind"
+        private const val KEY_TONE = "vi_tone"
+        private const val KEY_GENDER = "voice_gender"
+        private const val KEY_QUALITY = "voice_quality"
+        private const val KEY_SPEED = "speech_speed"
         private const val TURNS_PER_SESSION = 4
         private const val MAX_HISTORY = 12
+
+        internal fun friendlyError(message: String, providerLabel: String): String {
+            val lower = message.lowercase()
+            return when {
+                lower.contains("credit") || lower.contains("prepayment") || lower.contains("billing") ->
+                    "$providerLabel credits or billing issue"
+                lower.contains("api_key") || lower.contains("api key") || lower.contains("403") ||
+                    lower.contains("401") ->
+                    "$providerLabel API key rejected"
+                else -> message
+            }
+        }
     }
 }

@@ -17,6 +17,8 @@ fun secret(name: String): String =
         .replace("\"", "\\\"")
 
 val geminiApiKey = secret("GEMINI_API_KEY")
+val googleCloudTtsKey = secret("GOOGLE_CLOUD_TTS_KEY")
+val googleCloudProject = secret("GOOGLE_CLOUD_PROJECT")
 val groqApiKey = secret("GROQ_API_KEY")
 val cartesiaApiKey = secret("CARTESIA_API_KEY")
 
@@ -35,6 +37,8 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GEMINI_API_KEY", "\"$geminiApiKey\"")
+        buildConfigField("String", "GOOGLE_CLOUD_TTS_KEY", "\"$googleCloudTtsKey\"")
+        buildConfigField("String", "GOOGLE_CLOUD_PROJECT", "\"$googleCloudProject\"")
         buildConfigField("String", "GROQ_API_KEY", "\"$groqApiKey\"")
         buildConfigField("String", "CARTESIA_API_KEY", "\"$cartesiaApiKey\"")
     }

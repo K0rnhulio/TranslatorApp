@@ -6,7 +6,10 @@ import android.util.Base64
 import android.util.Log
 import com.example.translator.backend.TranslationBackend
 import com.example.translator.backend.TranslationBackendListener
+import com.example.translator.model.ConversationTurn
 import com.example.translator.model.Speaker
+import com.example.translator.model.TranslationSettings
+import com.example.translator.model.VoiceGender
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -20,18 +23,21 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Pre-warmed persistent Gemini 3.1 Flash Live session.
+ * Pre-warmed persistent Vertex AI Gemini Live session.
  * VAD is disabled so Push-to-Talk owns turn boundaries.
  */
 class GeminiLiveBackend(
     private val apiKey: String,
+    private val projectId: String,
     private val listener: TranslationBackendListener,
 ) : TranslationBackend {
 
-    override val id: String = "gemini-3.1-flash-live"
-    override val isConfigured: Boolean get() = apiKey.isNotBlank()
+    override val id: String = "vertex-gemini-live"
+    override val displayName: String = "Gemini Live"
+    override val isConfigured: Boolean
+        get() = apiKey.isNotBlank() && projectId.isNotBlank()
     override val configurationHint: String =
-        "Put GEMINI_API_KEY=… in local.properties (from aistudio.google.com/apikey), then rebuild."
+        "Put GEMINI_API_KEY and GOOGLE_CLOUD_PROJECT in local.properties, then rebuild."
     override val isReady: Boolean get() = setupDone.get()
 
     private val main = Handler(Looper.getMainLooper())
@@ -46,8 +52,8 @@ class GeminiLiveBackend(
         .retryOnConnectionFailure(true)
         .build()
 
-    @Volatile
-    private var socket: WebSocket? = null
+    @Volatile private var socket: WebSocket? = null
+    @Volatile private var currentSettings: TranslationSettings = TranslationSettings()
 
     private val outbound = LinkedBlockingQueue<Outgoing>(256)
     private val sending = AtomicBoolean(false)
@@ -74,10 +80,19 @@ class GeminiLiveBackend(
         opened.set(false)
         setupDone.set(false)
         emit { listener.onConnecting() }
-        Log.i(TAG, "Connecting gen=$gen")
+        Log.i(TAG, "Connecting gen=$gen model=$MODEL")
         val url = "$WS_URL?key=${apiKey.trim()}"
         socket = http.newWebSocket(Request.Builder().url(url).build(), SocketListener(gen))
         startSender()
+    }
+
+    override fun updateContext(history: List<ConversationTurn>, settings: TranslationSettings) {
+        val changed = settings.tone != currentSettings.tone ||
+            settings.voiceGender != currentSettings.voiceGender
+        currentSettings = settings
+        if (changed && setupDone.get()) {
+            rotateSession()
+        }
     }
 
     override fun beginUtterance(source: Speaker) {
@@ -92,6 +107,14 @@ class GeminiLiveBackend(
 
     override fun endUtterance() {
         outbound.offer(Outgoing.End)
+    }
+
+    override fun cancelTurn() {
+        outbound.clear()
+        busy.set(false)
+        if (setupDone.get()) {
+            rotateSession()
+        }
     }
 
     override fun rotateSession() {
@@ -185,8 +208,7 @@ class GeminiLiveBackend(
     }
 
     private fun tryPromote() {
-        val next = pendingSocket ?: return
-        if (busy.get()) return
+        if (pendingSocket == null || busy.get()) return
         synchronized(promoteLock) {
             val socketToPromote = pendingSocket ?: return
             if (busy.get()) return
@@ -354,7 +376,6 @@ class GeminiLiveBackend(
                     continue
                 }
                 if (pcm.isNotEmpty()) {
-                    Log.d(TAG, "Audio chunk ${pcm.size} bytes")
                     listener.onAudio(pcm, OUTPUT_SAMPLE_RATE)
                 }
             }
@@ -376,19 +397,32 @@ class GeminiLiveBackend(
     }
 
     private fun setupMessage(): JSONObject {
+        val voiceName = if (currentSettings.voiceGender == VoiceGender.MALE) "Charon" else "Aoede"
         val generationConfig = JSONObject()
             .put("responseModalities", JSONArray().put("AUDIO"))
-            .put("thinkingConfig", JSONObject().put("thinkingLevel", "minimal"))
+            .put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+            .put(
+                "speechConfig",
+                JSONObject().put(
+                    "voiceConfig",
+                    JSONObject().put(
+                        "prebuiltVoiceConfig",
+                        JSONObject().put("voiceName", voiceName),
+                    ),
+                ),
+            )
+        val instruction = "$SYSTEM_INSTRUCTION\n${currentSettings.tone.promptInstruction}"
+        val modelResource = "projects/${projectId.trim()}/locations/$REGION/publishers/google/models/$MODEL"
         return JSONObject().put(
             "setup",
             JSONObject()
-                .put("model", "models/$MODEL")
+                .put("model", modelResource)
                 .put("generationConfig", generationConfig)
                 .put(
                     "systemInstruction",
                     JSONObject().put(
                         "parts",
-                        JSONArray().put(JSONObject().put("text", SYSTEM_INSTRUCTION)),
+                        JSONArray().put(JSONObject().put("text", instruction)),
                     ),
                 )
                 .put("inputAudioTranscription", JSONObject())
@@ -417,28 +451,30 @@ class GeminiLiveBackend(
             lower.contains("api_key") ||
             lower.contains("api key") ||
             lower.contains("permission") ||
+            lower.contains("blocked") ||
+            lower.contains("not found") ||
             lower.contains("403") ||
             lower.contains("401")
     }
 
     companion object {
         private const val TAG = "GeminiLiveBackend"
-        private const val MODEL = "gemini-3.1-flash-live-preview"
+        private const val REGION = "us-west1"
+        private const val MODEL = "gemini-live-2.5-flash-native-audio"
         private const val OUTPUT_SAMPLE_RATE = 24_000
         private const val WS_URL =
-            "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+            "wss://$REGION-aiplatform.googleapis.com/ws/google.cloud.aiplatform.v1beta1.LlmBidiService/BidiGenerateContent"
 
         private val SYSTEM_INSTRUCTION = """
-You are a professional consecutive interpreter sitting between an English speaker and a Vietnamese speaker at a table.
+You are ONLY a consecutive speech translator sitting between an English speaker and a Vietnamese speaker at a table.
 
 Output:
-- English speech → speak ONLY natural Vietnamese.
-- Vietnamese speech → speak ONLY natural English.
-- No greetings, confirmations, apologies, explanations, or repetition of the source.
+- NEVER answer questions, converse, greet, confirm, apologize, explain, or repeat the source language.
+- English speech → speak ONLY the natural Vietnamese translation.
+- Vietnamese speech → speak ONLY the natural English translation.
 
 Vietnamese quality:
 - Conversational, spoken Vietnamese — not textbook or overly formal.
-- Honorifics and pronouns from context: bạn, mình, tôi, anh, chị, em. Do not default to stiff "quý vị" or mixed English.
 - Keep the speaker's intent, urgency, and politeness level.
 
 Translate only the current utterance. If the audio is silence or noise, say nothing.
