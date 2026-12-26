@@ -54,12 +54,117 @@ enum class VoiceQuality(val label: String) {
     HD("HD (Chirp 3)"),
 }
 
+enum class Interlocutor(
+    val label: String,
+    val shortLabel: String,
+    val promptInstruction: String,
+) {
+    AUTO(
+        label = "Auto",
+        shortLabel = "",
+        promptInstruction = "",
+    ),
+    OLDER_MAN(
+        label = "Older man (chú/anh)",
+        shortLabel = "Older man",
+        promptInstruction = "Speaking with an older man. Address him respectfully as chú (or anh if only slightly older), use polite particles (dạ/ạ), and matching humble self-pronouns (cháu/con or em).",
+    ),
+    OLDER_WOMAN(
+        label = "Older woman (cô/chị)",
+        shortLabel = "Older woman",
+        promptInstruction = "Speaking with an older woman. Address her respectfully as cô (or chị if only slightly older), use polite particles (dạ/ạ), and matching humble self-pronouns (cháu/con or em).",
+    ),
+    ELDER_MAN(
+        label = "Elder man (ông)",
+        shortLabel = "Elder man",
+        promptInstruction = "Speaking with an elderly man. Address him very respectfully as ông (or bác), refer to self as cháu/con, and use warm polite particles (dạ/ạ).",
+    ),
+    ELDER_WOMAN(
+        label = "Elder woman (bà)",
+        shortLabel = "Elder woman",
+        promptInstruction = "Speaking with an elderly woman. Address her very respectfully as bà (or bác), refer to self as cháu/con, and use warm polite particles (dạ/ạ).",
+    ),
+    PEER(
+        label = "Peer (bạn–mình)",
+        shortLabel = "Peer",
+        promptInstruction = "Speaking with a peer of similar age. Use natural peer pronouns (bạn / mình).",
+    ),
+    YOUNGER(
+        label = "Younger (em)",
+        shortLabel = "Younger",
+        promptInstruction = "Speaking with someone younger. Address them warmly as em and use anh/chị for self (matching the English speaker's gender if known).",
+    ),
+    STAFF(
+        label = "Staff / Service",
+        shortLabel = "Staff",
+        promptInstruction = "Speaking with staff, waiter, driver, or shopkeeper. Keep Vietnamese natural, polite, and practical for everyday service interactions.",
+    ),
+}
+
+enum class SituationPreset(
+    val label: String,
+    val promptHint: String,
+) {
+    NONE("None", ""),
+    MOTORBIKE_REPAIR("Motorbike repair", "Talking at a motorbike repair shop (parts, mechanical symptoms, repair cost, timing)."),
+    PHARMACY_DOCTOR("Pharmacy / Doctor", "Talking with a pharmacist or doctor about health symptoms, dosage, or medicine."),
+    RESTAURANT_CAFE("Restaurant / Cafe", "Ordering food or drinks at a restaurant or cafe, dietary preferences, bill."),
+    TAXI_GRAB("Taxi / Grab", "Talking with a taxi/Grab driver about destination, directions, stops, or fare."),
+    SHOPPING("Shopping / Price", "Shopping at a market or store, asking about items, sizes, and price."),
+    FAMILY("Family / Partner's parents", "Warm, respectful family conversation with partner's parents or relatives."),
+    HOTEL_RENT("Hotel / Rent", "Talking about accommodation, check-in, room issues, or renting."),
+}
+
 data class TranslationSettings(
     val tone: VietnameseTone = VietnameseTone.AUTO,
     val voiceGender: VoiceGender = VoiceGender.FEMALE,
     val voiceQuality: VoiceQuality = VoiceQuality.FAST,
     val speechSpeed: Float = 1.0f,
-)
+    val aboutMe: String = "",
+    val interlocutor: Interlocutor = Interlocutor.AUTO,
+    val situation: SituationPreset = SituationPreset.NONE,
+    val conversationContext: String = "",
+) {
+    val hasConversationContext: Boolean
+        get() = interlocutor != Interlocutor.AUTO ||
+            situation != SituationPreset.NONE ||
+            conversationContext.isNotBlank()
+
+    val hasAnyContext: Boolean
+        get() = hasConversationContext || aboutMe.isNotBlank()
+
+    val contextBadgeLabel: String
+        get() = when {
+            interlocutor != Interlocutor.AUTO -> interlocutor.shortLabel
+            situation != SituationPreset.NONE -> situation.label
+            conversationContext.isNotBlank() -> "Active"
+            aboutMe.isNotBlank() -> "Profile"
+            else -> ""
+        }
+
+    fun buildPromptGuidance(): String = buildString {
+        append(tone.promptInstruction)
+        val me = aboutMe.trim()
+        if (me.isNotEmpty()) {
+            append("\nEnglish speaker profile (about me): ")
+            append(me)
+            append(". Use this to choose accurate Vietnamese self-pronouns (anh/chị/em/cháu/con/tôi).")
+        }
+        if (interlocutor != Interlocutor.AUTO) {
+            append('\n')
+            append(interlocutor.promptInstruction)
+        }
+        if (situation != SituationPreset.NONE) {
+            append("\nSituation: ")
+            append(situation.promptHint)
+        }
+        val note = conversationContext.trim()
+        if (note.isNotEmpty()) {
+            append("\nConversation context: ")
+            append(note)
+        }
+    }
+}
 
 data class BackendOption(
     val kind: TranslationBackendKind,
@@ -80,6 +185,9 @@ data class TranslatorUiState(
     val connection: ConnectionState = ConnectionState.DISCONNECTED,
     val connectionDetail: String = "",
     val hasApiKey: Boolean = false,
+    val savedApiKeys: ApiKeysConfig = ApiKeysConfig(),
+    val effectiveApiKeys: ApiKeysConfig = ApiKeysConfig(),
+    val buildConfigApiKeys: ApiKeysConfig = ApiKeysConfig(),
     val backendKind: TranslationBackendKind = TranslationBackendKind.GOOGLE_CASCADE,
     val backendLabel: String = "",
     val availableBackends: List<BackendOption> = emptyList(),
@@ -93,6 +201,9 @@ data class TranslatorUiState(
     val history: List<ConversationTurn> = emptyList(),
     val lastLatencyMs: Long? = null,
     val errorMessage: String? = null,
+    val isDictatingContext: Boolean = false,
+    val isTranscribingContext: Boolean = false,
+    val contextDictationError: String? = null,
 ) {
     val isBusy: Boolean get() = phase != TurnPhase.IDLE
 

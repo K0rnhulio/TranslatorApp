@@ -88,7 +88,11 @@ class GeminiLiveBackend(
 
     override fun updateContext(history: List<ConversationTurn>, settings: TranslationSettings) {
         val changed = settings.tone != currentSettings.tone ||
-            settings.voiceGender != currentSettings.voiceGender
+            settings.voiceGender != currentSettings.voiceGender ||
+            settings.aboutMe != currentSettings.aboutMe ||
+            settings.interlocutor != currentSettings.interlocutor ||
+            settings.situation != currentSettings.situation ||
+            settings.conversationContext != currentSettings.conversationContext
         currentSettings = settings
         if (changed && setupDone.get()) {
             rotateSession()
@@ -411,7 +415,7 @@ class GeminiLiveBackend(
                     ),
                 ),
             )
-        val instruction = "$SYSTEM_INSTRUCTION\n${currentSettings.tone.promptInstruction}"
+        val instruction = "$SYSTEM_INSTRUCTION\n${currentSettings.buildPromptGuidance()}"
         val modelResource = "projects/${projectId.trim()}/locations/$REGION/publishers/google/models/$MODEL"
         return JSONObject().put(
             "setup",

@@ -5,9 +5,13 @@ import com.example.translator.backend.TranslationBackendFactory
 import com.example.translator.backend.TranslationBackendKind
 import com.example.translator.backend.google.GoogleCascadeBackend
 import com.example.translator.backend.groq.GroqCascadeBackend
+import com.example.translator.model.ApiKeysConfig
 import com.example.translator.model.ConnectionState
+import com.example.translator.model.Interlocutor
+import com.example.translator.model.SituationPreset
 import com.example.translator.model.Speaker
 import com.example.translator.model.Transcripts
+import com.example.translator.model.TranslationSettings
 import com.example.translator.model.TranslatorUiState
 import com.example.translator.model.TurnPhase
 import com.example.translator.model.VoiceGender
@@ -136,5 +140,77 @@ class ExampleUnitTest {
             "vi-VN" to "vi-VN-Chirp3-HD-Schedar",
             GoogleCascadeBackend.selectCloudVoice("vi", VoiceGender.MALE, VoiceQuality.HD),
         )
+    }
+
+    @Test
+    fun api_keys_resolve_prefers_saved_over_fallback_and_computes_engines() {
+        val fallback = ApiKeysConfig(
+            geminiApiKey = "AQ.fallback",
+            googleCloudTtsKey = "AIzaFallback",
+            googleCloudProject = "111",
+        )
+        val saved = ApiKeysConfig(
+            geminiApiKey = "  AQ.override  ",
+            googleCloudTtsKey = "   ",
+            groqApiKey = "gsk_test",
+            cartesiaApiKey = "sk_car_test",
+        )
+        val resolved = ApiKeysConfig.resolve(saved = saved, fallback = fallback)
+        assertEquals("AQ.override", resolved.geminiApiKey)
+        assertEquals("AIzaFallback", resolved.googleCloudTtsKey)
+        assertEquals("111", resolved.googleCloudProject)
+        assertEquals("gsk_test", resolved.groqApiKey)
+        assertEquals("sk_car_test", resolved.cartesiaApiKey)
+        assertTrue(resolved.hasGoogleCascade)
+        assertTrue(resolved.hasGeminiLive)
+        assertTrue(resolved.hasGroqCascade)
+        assertTrue(resolved.hasAnyBackend)
+
+        val geminiOnly = ApiKeysConfig(geminiApiKey = "AQ.only")
+        val options = TranslationBackendFactory.availableOptions(geminiOnly)
+        assertTrue(options.first { it.kind == TranslationBackendKind.GOOGLE_CASCADE }.configured)
+        assertFalse(options.first { it.kind == TranslationBackendKind.GEMINI_LIVE }.configured)
+        assertFalse(options.first { it.kind == TranslationBackendKind.GROQ_CASCADE }.configured)
+
+        assertFalse(ApiKeysConfig().hasAnyBackend)
+    }
+
+    @Test
+    fun conversation_context_builds_vietnamese_prompt_guidance_and_badges() {
+        val empty = TranslationSettings()
+        assertFalse(empty.hasConversationContext)
+        assertFalse(empty.hasAnyContext)
+        assertEquals("", empty.contextBadgeLabel)
+        assertEquals(SituationPreset.NONE, empty.situation)
+        assertEquals(Interlocutor.AUTO, empty.interlocutor)
+
+        val profileOnly = TranslationSettings(aboutMe = "35yo male tourist")
+        assertFalse(profileOnly.hasConversationContext)
+        assertTrue(profileOnly.hasAnyContext)
+        assertEquals("Profile", profileOnly.contextBadgeLabel)
+        assertTrue(profileOnly.buildPromptGuidance().contains("35yo male tourist"))
+
+        val full = TranslationSettings(
+            aboutMe = "35yo male",
+            interlocutor = Interlocutor.OLDER_MAN,
+            situation = SituationPreset.MOTORBIKE_REPAIR,
+            conversationContext = "Front brake squeaks, ask repair price",
+        )
+        assertTrue(full.hasConversationContext)
+        assertEquals("Older man", full.contextBadgeLabel)
+        val prompt = full.buildPromptGuidance()
+        assertTrue(prompt.contains("35yo male"))
+        assertTrue(prompt.contains("chú"))
+        assertTrue(prompt.contains("motorbike repair"))
+        assertTrue(prompt.contains("Front brake squeaks, ask repair price"))
+
+        val customOnly = TranslationSettings(
+            situation = SituationPreset.NONE,
+            conversationContext = "Asking landlord about internet speed",
+        )
+        assertTrue(customOnly.hasConversationContext)
+        assertEquals("Active", customOnly.contextBadgeLabel)
+        assertFalse(customOnly.buildPromptGuidance().contains("Situation:"))
+        assertTrue(customOnly.buildPromptGuidance().contains("Asking landlord about internet speed"))
     }
 }

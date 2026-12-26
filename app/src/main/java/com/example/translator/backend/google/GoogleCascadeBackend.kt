@@ -255,7 +255,7 @@ class GoogleCascadeBackend(
         val systemText = buildString {
             appendLine("You are a consecutive EN-VI interpreter. Output JSON with \"translation\" FIRST, then \"source\".")
             appendLine("Translate the audio into natural spoken target language; transcribe the audio verbatim in \"source\".")
-            appendLine(settings.tone.promptInstruction)
+            appendLine(settings.buildPromptGuidance())
             appendLine("Preserve exact meaning (do not invent words not spoken). Handle EN-VI code-switching naturally.")
             append("If there is no intelligible speech, return {\"translation\": \"\", \"source\": \"\"}.")
         }

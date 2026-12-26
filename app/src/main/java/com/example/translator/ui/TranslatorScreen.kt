@@ -36,16 +36,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.StopCircle
@@ -119,6 +124,8 @@ fun TranslatorRoute(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var showSettings by remember { mutableStateOf(false) }
+    var showContextSheet by remember { mutableStateOf(false) }
+    var showApiConfig by remember { mutableStateOf(false) }
     var hasMicPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(
@@ -160,7 +167,17 @@ fun TranslatorRoute(
             .navigationBarsPadding(),
     ) {
         when {
-            !state.hasApiKey -> ApiKeyMissing(state.connectionDetail)
+            showApiConfig || !state.hasApiKey -> ApiConfigScreen(
+                savedKeys = state.savedApiKeys,
+                buildConfigKeys = state.buildConfigApiKeys,
+                canDismiss = state.hasApiKey,
+                errorBanner = state.errorMessage,
+                onSave = { keys ->
+                    viewModel.saveApiKeys(keys)
+                    showApiConfig = false
+                },
+                onDismiss = { showApiConfig = false },
+            )
             !hasMicPermission -> PermissionGate(
                 onRequest = { launcher.launch(Manifest.permission.RECORD_AUDIO) },
             )
@@ -172,6 +189,8 @@ fun TranslatorRoute(
                 onCancelTurn = viewModel::cancelActiveTurn,
                 onClearHistory = viewModel::clearHistory,
                 onOpenSettings = { showSettings = true },
+                onOpenContext = { showContextSheet = true },
+                onClearContext = viewModel::clearConversationContext,
             )
         }
     }
@@ -181,7 +200,22 @@ fun TranslatorRoute(
             state = state,
             onSelectBackend = viewModel::selectBackend,
             onUpdateSettings = viewModel::updateSettings,
+            onOpenApiConfig = {
+                showSettings = false
+                showApiConfig = true
+            },
             onDismiss = { showSettings = false },
+        )
+    }
+
+    if (showContextSheet) {
+        ContextSheet(
+            state = state,
+            onSave = viewModel::updateConversationContext,
+            onStartDictation = viewModel::startContextDictation,
+            onStopDictation = viewModel::stopContextDictation,
+            onCancelDictation = viewModel::cancelContextDictation,
+            onDismiss = { showContextSheet = false },
         )
     }
 }
@@ -195,6 +229,8 @@ private fun DualSurface(
     onCancelTurn: () -> Unit,
     onClearHistory: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenContext: () -> Unit,
+    onClearContext: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
@@ -210,6 +246,8 @@ private fun DualSurface(
             rotated = true,
             onPress = onPress,
             onRelease = onRelease,
+            onOpenContext = onOpenContext,
+            onClearContext = onClearContext,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
@@ -228,6 +266,8 @@ private fun DualSurface(
             rotated = false,
             onPress = onPress,
             onRelease = onRelease,
+            onOpenContext = null,
+            onClearContext = null,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
@@ -242,6 +282,8 @@ private fun ConversationPane(
     rotated: Boolean,
     onPress: (Speaker) -> Boolean,
     onRelease: (Speaker) -> Unit,
+    onOpenContext: (() -> Unit)?,
+    onClearContext: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
@@ -294,6 +336,13 @@ private fun ConversationPane(
         label = "pulseAlpha",
     )
 
+    val showContextButton = speaker == Speaker.ENGLISH &&
+        onOpenContext != null &&
+        state.phase == TurnPhase.IDLE &&
+        !showRecording &&
+        !state.isDictatingContext &&
+        !state.isTranscribingContext
+
     Box(
         modifier = modifier
             .background(surface)
@@ -324,12 +373,14 @@ private fun ConversationPane(
                     MicLevelBars(level = smoothLevel)
                     Spacer(Modifier.width(8.dp))
                 }
-                StatusChip(
-                    isRecording = showRecording,
-                    isProcessing = isProcessing,
-                    isPlaying = isPlayingHere,
-                    accent = accent,
-                )
+                if (!showContextButton) {
+                    StatusChip(
+                        isRecording = showRecording,
+                        isProcessing = isProcessing,
+                        isPlaying = isPlayingHere,
+                        accent = accent,
+                    )
+                }
             }
             Spacer(Modifier.height(8.dp))
             TranscriptList(
@@ -369,7 +420,7 @@ private fun ConversationPane(
                     .background(LockedDim),
             )
         }
-        // Full-pane PTT overlay MUST stay the last child so LazyColumn never steals touches.
+        // Full-pane PTT overlay MUST stay above LazyColumn so scrolling never steals touches.
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -393,6 +444,86 @@ private fun ConversationPane(
                     }
                 },
         )
+        // Small top-right Context button ONLY on English pane while idle.
+        if (showContextButton) {
+            ContextCornerPill(
+                hasConversationContext = state.settings.hasConversationContext,
+                badge = state.settings.contextBadgeLabel,
+                onClick = onOpenContext,
+                onClear = onClearContext,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 10.dp, end = 12.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ContextCornerPill(
+    hasConversationContext: Boolean,
+    badge: String,
+    onClick: () -> Unit,
+    onClear: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val bgColor = if (hasConversationContext) {
+        EnglishAccent.copy(alpha = 0.22f)
+    } else {
+        Color.White.copy(alpha = 0.08f)
+    }
+    val borderColor = if (hasConversationContext) {
+        EnglishAccent.copy(alpha = 0.7f)
+    } else {
+        EnglishAccent.copy(alpha = 0.35f)
+    }
+    val label = if (hasConversationContext && badge.isNotBlank()) {
+        "Context · $badge"
+    } else {
+        "Context"
+    }
+
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(bgColor)
+            .border(1.dp, borderColor, RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick)
+            .padding(
+                start = 10.dp,
+                end = if (hasConversationContext && onClear != null) 6.dp else 10.dp,
+                top = 5.dp,
+                bottom = 5.dp,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Text(
+            text = label,
+            color = if (hasConversationContext) EnglishAccent else TextPrimary.copy(alpha = 0.85f),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 170.dp),
+        )
+        if (hasConversationContext && onClear != null) {
+            Box(
+                modifier = Modifier
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(EnglishAccent.copy(alpha = 0.2f))
+                    .clickable(onClick = onClear),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.Close,
+                    contentDescription = "Clear context",
+                    tint = EnglishAccent,
+                    modifier = Modifier.size(12.dp),
+                )
+            }
+        }
     }
 }
 
@@ -623,6 +754,7 @@ private fun SettingsSheet(
     state: TranslatorUiState,
     onSelectBackend: (TranslationBackendKind) -> Unit,
     onUpdateSettings: (TranslationSettings) -> Unit,
+    onOpenApiConfig: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -635,16 +767,46 @@ private fun SettingsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp)
                 .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(
-                text = "Translator Settings",
-                color = TextPrimary,
-                fontSize = 19.sp,
-                fontWeight = FontWeight.Bold,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Translator Settings",
+                    color = TextPrimary,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(EnglishAccent.copy(alpha = 0.14f))
+                        .border(1.dp, EnglishAccent.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                        .clickable(onClick = onOpenApiConfig)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.Key,
+                        contentDescription = null,
+                        tint = EnglishAccent,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = "API Keys",
+                        color = EnglishAccent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
 
             SectionTitle("Translation Engine")
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -652,7 +814,13 @@ private fun SettingsSheet(
                     BackendCard(
                         option = option,
                         selected = option.kind == state.backendKind,
-                        onClick = { if (option.configured) onSelectBackend(option.kind) },
+                        onClick = {
+                            if (option.configured) {
+                                onSelectBackend(option.kind)
+                            } else {
+                                onOpenApiConfig()
+                            }
+                        },
                     )
                 }
             }
@@ -767,20 +935,20 @@ private fun BackendCard(
             .clip(RoundedCornerShape(12.dp))
             .background(if (selected) PlayingTeal.copy(alpha = 0.10f) else TableBg)
             .border(1.5.dp, borderColor, RoundedCornerShape(12.dp))
-            .clickable(enabled = option.configured, onClick = onClick)
+            .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = option.title,
-                color = if (option.configured) TextPrimary else TextMuted.copy(alpha = 0.55f),
+                color = if (option.configured) TextPrimary else TextMuted.copy(alpha = 0.75f),
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = if (option.configured) option.subtitle else "API key not configured in local.properties",
-                color = TextMuted.copy(alpha = if (option.configured) 0.9f else 0.5f),
+                text = if (option.configured) option.subtitle else "Tap to configure API keys",
+                color = if (option.configured) TextMuted.copy(alpha = 0.9f) else EnglishAccent.copy(alpha = 0.85f),
                 fontSize = 12.sp,
             )
         }
@@ -843,34 +1011,6 @@ private fun PermissionGate(onRequest: () -> Unit) {
         Button(onClick = onRequest) {
             Text("Allow microphone")
         }
-    }
-}
-
-@Composable
-private fun ApiKeyMissing(detail: String) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            "API keys required",
-            color = TextPrimary,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(12.dp))
-        Text(
-            detail.ifBlank {
-                "Put GEMINI_API_KEY (and optional GOOGLE_CLOUD_TTS_KEY) in local.properties, then rebuild."
-            },
-            color = TextMuted,
-            fontSize = 16.sp,
-            textAlign = TextAlign.Center,
-        )
     }
 }
 
