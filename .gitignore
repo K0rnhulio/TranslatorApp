@@ -15,3 +15,4 @@ gemini.properties
 *.ap_
 *.keystore
 *.jks
+zen-extension/

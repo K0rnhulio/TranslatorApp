@@ -8,16 +8,20 @@ import androidx.lifecycle.viewModelScope
 import com.example.translator.audio.DuplexAudioEngine
 import com.example.translator.audio.Speakerphone
 import com.example.translator.backend.ContextDictationService
+import com.example.translator.backend.TextTranslationService
 import com.example.translator.backend.TranslationBackend
 import com.example.translator.backend.TranslationBackendFactory
 import com.example.translator.backend.TranslationBackendKind
 import com.example.translator.backend.TranslationBackendListener
 import com.example.translator.model.ApiKeysConfig
+import com.example.translator.model.AppMode
 import com.example.translator.model.ConnectionState
 import com.example.translator.model.ConversationTurn
 import com.example.translator.model.Interlocutor
 import com.example.translator.model.SituationPreset
 import com.example.translator.model.Speaker
+import com.example.translator.model.TextDirection
+import com.example.translator.model.TextMessage
 import com.example.translator.model.Transcripts
 import com.example.translator.model.TranslationSettings
 import com.example.translator.model.TranslatorUiState
@@ -65,6 +69,12 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
     private val dictationPcm = ByteArrayOutputStream()
     private val dictationSeq = AtomicInteger(0)
     private var dictationJob: Job? = null
+
+    // Text / Zalo chat mode state
+    private val textService = TextTranslationService()
+    private var textJob: Job? = null
+    private var textMessageId = 0L
+    private var pendingExternalText: String? = null
 
     private val backendGeneration = AtomicInteger(0)
     private val buildConfigKeys: ApiKeysConfig = ApiKeysConfig.fromBuildConfig()
@@ -366,10 +376,15 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
             )
         }
 
-        if (!userEndedSession && sessionStarted && backend.isConfigured) {
+        if (!userEndedSession && sessionStarted && backend.isConfigured && _state.value.appMode == AppMode.VOICE) {
             speakerphone.engage()
             audio.prewarm()
             connect(resetAttempts = true)
+        }
+        val queued = pendingExternalText
+        if (queued != null && effectiveApiKeys.hasAnyBackend) {
+            pendingExternalText = null
+            translateTextMessage(queued, directionOverride = TextDirection.AUTO)
         }
     }
 
@@ -518,6 +533,113 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun setAppMode(mode: AppMode) {
+        if (_state.value.appMode == mode) return
+        if (mode == AppMode.TEXT) {
+            cancelContextDictation()
+            backend.cancelTurn()
+            abortTurn(resetToIdle = true, flushHardware = true)
+            audio.release()
+            speakerphone.release()
+        } else {
+            textJob?.cancel()
+            _state.update { it.copy(isTranslatingText = false, textError = null) }
+            if (!userEndedSession && sessionStarted && backend.isConfigured) {
+                speakerphone.engage()
+                audio.prewarm()
+                if (!backend.isReady) connect(resetAttempts = true)
+            }
+        }
+        _state.update { it.copy(appMode = mode, textError = null) }
+    }
+
+    fun setTextDirection(direction: TextDirection) {
+        _state.update { it.copy(textDirection = direction) }
+    }
+
+    fun handleExternalText(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        setAppMode(AppMode.TEXT)
+        if (!effectiveApiKeys.hasAnyBackend) {
+            pendingExternalText = clean
+            return
+        }
+        translateTextMessage(clean, directionOverride = TextDirection.AUTO)
+    }
+
+    fun translateTextMessage(
+        rawText: String,
+        directionOverride: TextDirection? = null,
+    ) {
+        val clean = rawText.trim()
+        if (clean.isEmpty()) return
+        val keysSnapshot = effectiveApiKeys
+        if (keysSnapshot.geminiApiKey.isBlank() && keysSnapshot.groqApiKey.isBlank()) {
+            _state.update { it.copy(textError = "Configure an API key first") }
+            return
+        }
+        val dir = directionOverride ?: _state.value.textDirection
+        val historySnapshot = _state.value.textMessages
+        val settingsSnapshot = currentSettings
+
+        textJob?.cancel()
+        _state.update { it.copy(isTranslatingText = true, textError = null) }
+        textJob = viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    textService.translate(
+                        text = clean,
+                        direction = dir,
+                        history = historySnapshot,
+                        settings = settingsSnapshot,
+                        keys = keysSnapshot,
+                    )
+                }
+                textMessageId += 1
+                val msg = TextMessage(
+                    id = textMessageId,
+                    sourceLang = result.sourceLang,
+                    sourceText = clean,
+                    translatedText = result.translatedText,
+                    latencyMs = result.latencyMs,
+                )
+                _state.update {
+                    it.copy(
+                        isTranslatingText = false,
+                        textError = null,
+                        textMessages = (it.textMessages + msg).takeLast(MAX_TEXT_HISTORY),
+                    )
+                }
+            } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) return@launch
+                _state.update {
+                    it.copy(
+                        isTranslatingText = false,
+                        textError = t.message ?: "Translation failed",
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteTextMessage(id: Long) {
+        _state.update { state ->
+            state.copy(textMessages = state.textMessages.filterNot { it.id == id })
+        }
+    }
+
+    fun clearTextMessages() {
+        textJob?.cancel()
+        _state.update {
+            it.copy(
+                textMessages = emptyList(),
+                isTranslatingText = false,
+                textError = null,
+            )
+        }
+    }
+
     fun clearHistory() {
         synchronized(replayLock) { currentTurnAudio.reset() }
         lastReplayPcm = null
@@ -558,6 +680,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
 
     fun onEnterForeground() {
         if (userEndedSession || !sessionStarted || !backend.isConfigured) return
+        if (_state.value.appMode != AppMode.VOICE) return
         speakerphone.engage()
         audio.prewarm()
         if (!backend.isReady) connect(resetAttempts = true)
@@ -565,6 +688,8 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
 
     override fun onCleared() {
         userEndedSession = true
+        textJob?.cancel()
+        textService.shutdown()
         cancelContextDictation()
         dictationService.shutdown()
         reconnectJob?.cancel()
@@ -925,6 +1050,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         private const val KEY_CONVERSATION_CONTEXT = "conversation_context"
         private const val TURNS_PER_SESSION = 4
         private const val MAX_HISTORY = 12
+        private const val MAX_TEXT_HISTORY = 30
 
         internal fun friendlyError(message: String, providerLabel: String): String {
             val lower = message.lowercase()

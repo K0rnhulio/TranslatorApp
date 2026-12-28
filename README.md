@@ -14,10 +14,13 @@ All Google engines route through **Google Cloud Vertex AI** and **Cloud Text-to-
 3. **Groq + Cartesia (Optional)**
    - `whisper-large-v3-turbo` → `qwen/qwen3.6-27b` → Cartesia Sonic 3.5 (with conversation history and Whisper hallucination filtering).
 
-## Tabletop Controls
+## Tabletop & Zalo Chat Controls
 
-- **Full-pane Push-to-Talk:** Hold anywhere on your half; live mic level bars confirm voice capture.
-- **Center Bar:** Connection dot, release-to-audio latency, **Replay Last** (instant RAM playback, zero API cost), **Stop/Cancel**, **Clear History**, and **Settings** (`Tune` icon — engine switcher, Vietnamese tone/pronouns, voice gender, Neural2 vs Chirp 3 HD quality, and speech speed).
+- **Full-pane Push-to-Talk (Voice Mode):** Hold anywhere on your half; live mic level bars confirm voice capture. Top-right `Context` pill sets who you're talking to, situation, persistent *About me* profile, or voice-dictated context.
+- **Zalo / Text Chat Mode (`Chat` icon in center bar):** Upright EN ↔ VI chat thread for copy-pasting Vietnamese Zalo messages and typing English replies with full conversation context. Every message card has its own separate **Copy VI** / **Copy EN** buttons, selectable partial text, **Copy by line** for multi-line messages, and a 1-tap **Paste & Translate** button.
+- **Android System Integration:** Highlight text in Zalo (or any app) → choose **`Translate (EN↔VI)`** (`ACTION_PROCESS_TEXT`) or use Android **Share** (`ACTION_SEND`) to jump straight into Text Chat Mode and translate immediately.
+- **In-app API Key Setup:** Configure or override keys on-device anytime via **Settings (`Tune`) → `API Keys`** (stored privately in `translator_api_keys`, excluded from cloud backup, with automatic fallback to `local.properties`).
+- **Center Bar:** Connection dot, release-to-audio latency, **Replay Last** (instant RAM playback, zero API cost), **Stop/Cancel**, **Clear History**, **Text Chat**, and **Settings** (`Tune` icon).
 
 ## Setup
 

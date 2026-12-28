@@ -45,6 +45,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -92,6 +93,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.translator.backend.TranslationBackendKind
+import com.example.translator.model.AppMode
 import com.example.translator.model.BackendOption
 import com.example.translator.model.ConnectionState
 import com.example.translator.model.ConversationTurn
@@ -119,6 +121,8 @@ import com.example.translator.ui.theme.VietnameseSurface
 
 @Composable
 fun TranslatorRoute(
+    incomingText: String? = null,
+    onConsumeIncomingText: () -> Unit = {},
     viewModel: TranslatorViewModel = viewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -142,8 +146,14 @@ fun TranslatorRoute(
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    LaunchedEffect(hasMicPermission, state.hasApiKey) {
-        if (hasMicPermission && state.hasApiKey) {
+    LaunchedEffect(incomingText) {
+        if (!incomingText.isNullOrBlank()) {
+            viewModel.handleExternalText(incomingText)
+            onConsumeIncomingText()
+        }
+    }
+    LaunchedEffect(hasMicPermission, state.hasApiKey, state.appMode) {
+        if (hasMicPermission && state.hasApiKey && state.appMode == AppMode.VOICE) {
             viewModel.startSession()
         }
     }
@@ -178,6 +188,17 @@ fun TranslatorRoute(
                 },
                 onDismiss = { showApiConfig = false },
             )
+            state.appMode == AppMode.TEXT -> TextChatScreen(
+                state = state,
+                onSwitchToVoice = { viewModel.setAppMode(AppMode.VOICE) },
+                onSelectDirection = viewModel::setTextDirection,
+                onSendText = { text -> viewModel.translateTextMessage(text) },
+                onDeleteMessage = viewModel::deleteTextMessage,
+                onClearMessages = viewModel::clearTextMessages,
+                onOpenContext = { showContextSheet = true },
+                onClearContext = viewModel::clearConversationContext,
+                onOpenSettings = { showSettings = true },
+            )
             !hasMicPermission -> PermissionGate(
                 onRequest = { launcher.launch(Manifest.permission.RECORD_AUDIO) },
             )
@@ -189,6 +210,7 @@ fun TranslatorRoute(
                 onCancelTurn = viewModel::cancelActiveTurn,
                 onClearHistory = viewModel::clearHistory,
                 onOpenSettings = { showSettings = true },
+                onOpenTextMode = { viewModel.setAppMode(AppMode.TEXT) },
                 onOpenContext = { showContextSheet = true },
                 onClearContext = viewModel::clearConversationContext,
             )
@@ -229,6 +251,7 @@ private fun DualSurface(
     onCancelTurn: () -> Unit,
     onClearHistory: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenTextMode: () -> Unit,
     onOpenContext: () -> Unit,
     onClearContext: () -> Unit,
     modifier: Modifier = Modifier,
@@ -257,6 +280,7 @@ private fun DualSurface(
             onReplayLast = onReplayLast,
             onCancelTurn = onCancelTurn,
             onClearHistory = onClearHistory,
+            onOpenTextMode = onOpenTextMode,
             onOpenSettings = onOpenSettings,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -621,6 +645,7 @@ private fun CenterStatusBar(
     onReplayLast: () -> Unit,
     onCancelTurn: () -> Unit,
     onClearHistory: () -> Unit,
+    onOpenTextMode: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -724,6 +749,17 @@ private fun CenterStatusBar(
                     }
                 }
                 if (state.phase == TurnPhase.IDLE) {
+                    IconButton(
+                        onClick = onOpenTextMode,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.Chat,
+                            contentDescription = "Text / Zalo chat mode",
+                            tint = EnglishAccent,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                     IconButton(
                         onClick = onOpenSettings,
                         modifier = Modifier.size(32.dp),

@@ -22,9 +22,14 @@ Branch: `main`
 
 ```
 app/src/main/java/com/example/translator/
-  MainActivity.kt              portrait, keep-screen-on, hide system bars
-  ui/TranslatorScreen.kt       dual-surface, PTT overlay, live mic meter, center bar + Settings sheet
-  session/TranslatorViewModel.kt  turn state machine, lockout, history, replay cache, persisted settings
+  MainActivity.kt              portrait, keep-screen-on, hide system bars, ACTION_PROCESS_TEXT / ACTION_SEND intents
+  ui/TranslatorScreen.kt       dual-surface voice PTT, live mic meter, center bar + Settings sheet
+  ui/TextChatScreen.kt         upright EN-VI Zalo/chat mode with 1-tap Paste, separate per-message & per-line Copy
+  ui/ContextSheet.kt           Vietnamese pronoun/situation presets, About Me, and hold-to-dictate context
+  ui/ApiConfigScreen.kt        in-app on-device API key setup (private prefs excluded from cloud backup)
+  session/TranslatorViewModel.kt  turn state machine, lockout, history, replay cache, text chat, context dictation, persisted settings
+  backend/TextTranslationService.kt  Vertex AI gemini-3.1-flash-lite (Groq fallback) text-to-text chat translator
+  backend/ContextDictationService.kt  Vertex AI / Groq speech-to-context-note dictation
   backend/TranslationBackend.kt   swap interface — ViewModel never talks to Google/Groq/Cartesia
   backend/TranslationBackendFactory.kt  default kind = GOOGLE_CASCADE (switchable at runtime & persisted)
   backend/google/GoogleCascadeBackend.kt  Vertex AI Gemini 3.1 Flash Lite (SSE overlap) → Cloud TTS Neural2 / Chirp 3 HD

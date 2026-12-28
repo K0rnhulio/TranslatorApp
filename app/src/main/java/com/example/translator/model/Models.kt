@@ -22,6 +22,17 @@ enum class TurnPhase {
     PLAYING,
 }
 
+enum class AppMode {
+    VOICE,
+    TEXT,
+}
+
+enum class TextDirection(val label: String) {
+    AUTO("Auto (EN ↔ VI)"),
+    VI_TO_EN("VI → EN"),
+    EN_TO_VI("EN → VI"),
+}
+
 enum class VietnameseTone(
     val label: String,
     val promptInstruction: String,
@@ -181,6 +192,14 @@ data class ConversationTurn(
     val latencyMs: Long?,
 )
 
+data class TextMessage(
+    val id: Long,
+    val sourceLang: Speaker,
+    val sourceText: String,
+    val translatedText: String,
+    val latencyMs: Long,
+)
+
 data class TranslatorUiState(
     val connection: ConnectionState = ConnectionState.DISCONNECTED,
     val connectionDetail: String = "",
@@ -204,6 +223,11 @@ data class TranslatorUiState(
     val isDictatingContext: Boolean = false,
     val isTranscribingContext: Boolean = false,
     val contextDictationError: String? = null,
+    val appMode: AppMode = AppMode.VOICE,
+    val textDirection: TextDirection = TextDirection.AUTO,
+    val textMessages: List<TextMessage> = emptyList(),
+    val isTranslatingText: Boolean = false,
+    val textError: String? = null,
 ) {
     val isBusy: Boolean get() = phase != TurnPhase.IDLE
 

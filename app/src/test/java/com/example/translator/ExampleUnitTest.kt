@@ -1,6 +1,7 @@
 package com.example.translator
 
 import com.example.translator.audio.PcmAudioUtils
+import com.example.translator.backend.TextTranslationService
 import com.example.translator.backend.TranslationBackendFactory
 import com.example.translator.backend.TranslationBackendKind
 import com.example.translator.backend.google.GoogleCascadeBackend
@@ -10,6 +11,7 @@ import com.example.translator.model.ConnectionState
 import com.example.translator.model.Interlocutor
 import com.example.translator.model.SituationPreset
 import com.example.translator.model.Speaker
+import com.example.translator.model.TextDirection
 import com.example.translator.model.Transcripts
 import com.example.translator.model.TranslationSettings
 import com.example.translator.model.TranslatorUiState
@@ -220,5 +222,28 @@ class ExampleUnitTest {
         assertEquals("Active", customOnly.contextBadgeLabel)
         assertFalse(customOnly.buildPromptGuidance().contains("Situation:"))
         assertTrue(customOnly.buildPromptGuidance().contains("Asking landlord about internet speed"))
+    }
+
+    @Test
+    fun text_translation_parser_detects_language_and_preserves_multiline() {
+        val (viLang, enOut) = TextTranslationService.parseResultJson(
+            """{"detectedSourceLang":"vi","translation":"Line one\nLine two"}""",
+            TextDirection.AUTO,
+        )
+        assertEquals(Speaker.VIETNAMESE, viLang)
+        assertEquals("Line one\nLine two", enOut)
+
+        val (enLang, viOut) = TextTranslationService.parseResultJson(
+            """{"detectedSourceLang":"en","translation":"Dạ để em gửi anh ngay."}""",
+            TextDirection.AUTO,
+        )
+        assertEquals(Speaker.ENGLISH, enLang)
+        assertEquals("Dạ để em gửi anh ngay.", viOut)
+
+        val (forced, _) = TextTranslationService.parseResultJson(
+            """{"detectedSourceLang":"en","translation":"Hello"}""",
+            TextDirection.VI_TO_EN,
+        )
+        assertEquals(Speaker.VIETNAMESE, forced)
     }
 }
