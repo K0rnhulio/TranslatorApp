@@ -53,6 +53,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         NONE,
         PTT,
         DICTATION,
+        TEXT_VOICE,
     }
 
     // In-memory only replay cache (never touches disk)
@@ -72,6 +73,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
 
     // Text / Zalo chat mode state
     private val textService = TextTranslationService()
+    private val textVoicePcm = ByteArrayOutputStream()
     private var textJob: Job? = null
     private var textMessageId = 0L
     private var pendingExternalText: String? = null
@@ -97,6 +99,10 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
                         dictationPcm.write(pcm)
                         false
                     }
+                    CaptureOwner.TEXT_VOICE -> {
+                        textVoicePcm.write(pcm)
+                        false
+                    }
                     CaptureOwner.PTT -> true
                     CaptureOwner.NONE -> false
                 }
@@ -105,7 +111,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         },
         onCaptureLevel = { level ->
             _state.update {
-                if (it.phase == TurnPhase.RECORDING || it.isDictatingContext) {
+                if (it.phase == TurnPhase.RECORDING || it.isDictatingContext || it.isRecordingTextVoice) {
                     it.copy(micLevel = level)
                 } else {
                     it
@@ -542,6 +548,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
             audio.release()
             speakerphone.release()
         } else {
+            cancelTextVoiceInput()
             textJob?.cancel()
             _state.update { it.copy(isTranslatingText = false, textError = null) }
             if (!userEndedSession && sessionStarted && backend.isConfigured) {
@@ -551,6 +558,116 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
         _state.update { it.copy(appMode = mode, textError = null) }
+    }
+
+    fun startTextVoiceInput(): Boolean {
+        val keysSnapshot = effectiveApiKeys
+        if (keysSnapshot.geminiApiKey.isBlank() && keysSnapshot.groqApiKey.isBlank()) {
+            _state.update { it.copy(textError = "Configure an API key first") }
+            return false
+        }
+        val claimed = synchronized(captureLock) {
+            if (captureOwner != CaptureOwner.NONE) {
+                false
+            } else {
+                textVoicePcm.reset()
+                captureOwner = CaptureOwner.TEXT_VOICE
+                true
+            }
+        }
+        if (!claimed) return false
+        textJob?.cancel()
+        audio.prewarm()
+        audio.startUtterance()
+        _state.update {
+            it.copy(
+                isRecordingTextVoice = true,
+                isTranslatingText = false,
+                textError = null,
+                micLevel = 0f,
+            )
+        }
+        return true
+    }
+
+    fun stopTextVoiceInput() {
+        val captured = synchronized(captureLock) {
+            if (captureOwner != CaptureOwner.TEXT_VOICE) return
+            captureOwner = CaptureOwner.NONE
+            val bytes = textVoicePcm.toByteArray()
+            textVoicePcm.reset()
+            bytes
+        }
+        audio.stopUtterance()
+        val keysSnapshot = effectiveApiKeys
+        val dir = _state.value.textDirection
+        val historySnapshot = _state.value.textMessages
+        val settingsSnapshot = currentSettings
+        _state.update {
+            it.copy(
+                isRecordingTextVoice = false,
+                isTranslatingText = true,
+                textError = null,
+                micLevel = 0f,
+            )
+        }
+        textJob = viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    textService.translateAudio(
+                        pcm16k = captured,
+                        direction = dir,
+                        history = historySnapshot,
+                        settings = settingsSnapshot,
+                        keys = keysSnapshot,
+                    )
+                }
+                textMessageId += 1
+                val msg = TextMessage(
+                    id = textMessageId,
+                    sourceLang = result.sourceLang,
+                    sourceText = result.sourceText,
+                    translatedText = result.translatedText,
+                    latencyMs = result.latencyMs,
+                )
+                _state.update {
+                    it.copy(
+                        isTranslatingText = false,
+                        textError = null,
+                        textMessages = (it.textMessages + msg).takeLast(MAX_TEXT_HISTORY),
+                    )
+                }
+            } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) return@launch
+                _state.update {
+                    it.copy(
+                        isTranslatingText = false,
+                        textError = t.message ?: "Voice translation failed",
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelTextVoiceInput() {
+        val wasRecording = synchronized(captureLock) {
+            textVoicePcm.reset()
+            if (captureOwner == CaptureOwner.TEXT_VOICE) {
+                captureOwner = CaptureOwner.NONE
+                true
+            } else {
+                false
+            }
+        }
+        if (wasRecording) {
+            audio.stopUtterance()
+        }
+        _state.update {
+            it.copy(
+                isRecordingTextVoice = false,
+                micLevel = 0f,
+            )
+        }
     }
 
     fun setTextDirection(direction: TextDirection) {
@@ -630,10 +747,12 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun clearTextMessages() {
+        cancelTextVoiceInput()
         textJob?.cancel()
         _state.update {
             it.copy(
                 textMessages = emptyList(),
+                isRecordingTextVoice = false,
                 isTranslatingText = false,
                 textError = null,
             )
@@ -670,6 +789,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun onLeaveForeground() {
+        cancelTextVoiceInput()
         cancelContextDictation()
         backend.cancelTurn()
         abortTurn(resetToIdle = true, flushHardware = true)
@@ -688,6 +808,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
 
     override fun onCleared() {
         userEndedSession = true
+        cancelTextVoiceInput()
         textJob?.cancel()
         textService.shutdown()
         cancelContextDictation()

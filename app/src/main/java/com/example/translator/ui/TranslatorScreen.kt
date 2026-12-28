@@ -1,6 +1,9 @@
 package com.example.translator.ui
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.PackageManager
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -43,12 +46,15 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Key
@@ -130,6 +136,7 @@ fun TranslatorRoute(
     var showSettings by remember { mutableStateOf(false) }
     var showContextSheet by remember { mutableStateOf(false) }
     var showApiConfig by remember { mutableStateOf(false) }
+    var showVoiceCopySheet by remember { mutableStateOf(false) }
     var hasMicPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(
@@ -190,9 +197,14 @@ fun TranslatorRoute(
             )
             state.appMode == AppMode.TEXT -> TextChatScreen(
                 state = state,
+                hasMicPermission = hasMicPermission,
+                onRequestMicPermission = { launcher.launch(Manifest.permission.RECORD_AUDIO) },
                 onSwitchToVoice = { viewModel.setAppMode(AppMode.VOICE) },
                 onSelectDirection = viewModel::setTextDirection,
                 onSendText = { text -> viewModel.translateTextMessage(text) },
+                onStartVoiceInput = viewModel::startTextVoiceInput,
+                onStopVoiceInput = viewModel::stopTextVoiceInput,
+                onCancelVoiceInput = viewModel::cancelTextVoiceInput,
                 onDeleteMessage = viewModel::deleteTextMessage,
                 onClearMessages = viewModel::clearTextMessages,
                 onOpenContext = { showContextSheet = true },
@@ -209,6 +221,7 @@ fun TranslatorRoute(
                 onReplayLast = viewModel::replayLast,
                 onCancelTurn = viewModel::cancelActiveTurn,
                 onClearHistory = viewModel::clearHistory,
+                onOpenVoiceCopy = { showVoiceCopySheet = true },
                 onOpenSettings = { showSettings = true },
                 onOpenTextMode = { viewModel.setAppMode(AppMode.TEXT) },
                 onOpenContext = { showContextSheet = true },
@@ -240,6 +253,13 @@ fun TranslatorRoute(
             onDismiss = { showContextSheet = false },
         )
     }
+
+    if (showVoiceCopySheet) {
+        VoiceHistoryCopySheet(
+            history = state.history,
+            onDismiss = { showVoiceCopySheet = false },
+        )
+    }
 }
 
 @Composable
@@ -250,6 +270,7 @@ private fun DualSurface(
     onReplayLast: () -> Unit,
     onCancelTurn: () -> Unit,
     onClearHistory: () -> Unit,
+    onOpenVoiceCopy: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenTextMode: () -> Unit,
     onOpenContext: () -> Unit,
@@ -280,6 +301,7 @@ private fun DualSurface(
             onReplayLast = onReplayLast,
             onCancelTurn = onCancelTurn,
             onClearHistory = onClearHistory,
+            onOpenVoiceCopy = onOpenVoiceCopy,
             onOpenTextMode = onOpenTextMode,
             onOpenSettings = onOpenSettings,
             modifier = Modifier.fillMaxWidth(),
@@ -645,6 +667,7 @@ private fun CenterStatusBar(
     onReplayLast: () -> Unit,
     onCancelTurn: () -> Unit,
     onClearHistory: () -> Unit,
+    onOpenVoiceCopy: () -> Unit,
     onOpenTextMode: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
@@ -737,6 +760,17 @@ private fun CenterStatusBar(
                 }
                 if (state.history.isNotEmpty() && state.phase == TurnPhase.IDLE) {
                     IconButton(
+                        onClick = onOpenVoiceCopy,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.ContentCopy,
+                            contentDescription = "Copy voice translations",
+                            tint = VietnameseAccent,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                    IconButton(
                         onClick = onClearHistory,
                         modifier = Modifier.size(32.dp),
                     ) {
@@ -781,6 +815,172 @@ private fun CenterStatusBar(
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VoiceHistoryCopySheet(
+    history: List<ConversationTurn>,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var copiedKey by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(copiedKey) {
+        if (copiedKey != null) {
+            kotlinx.coroutines.delay(1500)
+            copiedKey = null
+        }
+    }
+
+    fun copyText(key: String, text: String) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            ?: return
+        clipboard.setPrimaryClip(ClipData.newPlainText("Translation", text))
+        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        copiedKey = key
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = CenterBar,
+        contentColor = TextPrimary,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp, vertical = 8.dp)
+                .navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "Copy Voice Translations",
+                color = TextPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = "Newest first — tap any button to copy just that message.",
+                color = TextMuted,
+                fontSize = 12.sp,
+            )
+
+            history.asReversed().forEach { turn ->
+                val enText = if (turn.speaker == Speaker.ENGLISH) turn.sourceText else turn.translatedText
+                val viText = if (turn.speaker == Speaker.VIETNAMESE) turn.sourceText else turn.translatedText
+                val viKey = "v-vi-${turn.id}"
+                val enKey = "v-en-${turn.id}"
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(TableBg)
+                        .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (enText.isNotBlank()) {
+                        Text(
+                            text = "ENGLISH",
+                            color = EnglishAccent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp,
+                        )
+                        SelectionContainer {
+                            Text(
+                                text = enText,
+                                color = TextPrimary.copy(alpha = 0.85f),
+                                fontSize = 15.sp,
+                                lineHeight = 20.sp,
+                            )
+                        }
+                    }
+                    if (viText.isNotBlank()) {
+                        Text(
+                            text = "TIẾNG VIỆT",
+                            color = VietnameseAccent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp,
+                        )
+                        SelectionContainer {
+                            Text(
+                                text = viText,
+                                color = TextPrimary,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Medium,
+                                lineHeight = 22.sp,
+                            )
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (viText.isNotBlank()) {
+                            val isCopied = copiedKey == viKey
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(PlayingTeal.copy(alpha = if (isCopied) 0.25f else 0.16f))
+                                    .border(1.dp, PlayingTeal.copy(alpha = 0.6f), RoundedCornerShape(999.dp))
+                                    .clickable { copyText(viKey, viText) }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (isCopied) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                                    contentDescription = "Copy Vietnamese",
+                                    tint = PlayingTeal,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = if (isCopied) "Copied VI" else "Copy VI",
+                                    color = PlayingTeal,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                        if (enText.isNotBlank()) {
+                            val isCopied = copiedKey == enKey
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color.White.copy(alpha = if (isCopied) 0.14f else 0.07f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
+                                    .clickable { copyText(enKey, enText) }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (isCopied) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                                    contentDescription = "Copy English",
+                                    tint = if (isCopied) PlayingTeal else TextMuted,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = if (isCopied) "Copied EN" else "Copy EN",
+                                    color = if (isCopied) PlayingTeal else TextMuted,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
     }
 }
 

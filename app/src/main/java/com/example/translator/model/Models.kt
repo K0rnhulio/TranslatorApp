@@ -226,6 +226,7 @@ data class TranslatorUiState(
     val appMode: AppMode = AppMode.VOICE,
     val textDirection: TextDirection = TextDirection.AUTO,
     val textMessages: List<TextMessage> = emptyList(),
+    val isRecordingTextVoice: Boolean = false,
     val isTranslatingText: Boolean = false,
     val textError: String? = null,
 ) {

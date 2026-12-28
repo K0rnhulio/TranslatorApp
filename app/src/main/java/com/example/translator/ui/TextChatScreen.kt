@@ -4,9 +4,15 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,11 +53,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -78,9 +86,14 @@ import kotlinx.coroutines.delay
 @Composable
 fun TextChatScreen(
     state: TranslatorUiState,
+    hasMicPermission: Boolean,
+    onRequestMicPermission: () -> Unit,
     onSwitchToVoice: () -> Unit,
     onSelectDirection: (TextDirection) -> Unit,
     onSendText: (String) -> Unit,
+    onStartVoiceInput: () -> Boolean,
+    onStopVoiceInput: () -> Unit,
+    onCancelVoiceInput: () -> Unit,
     onDeleteMessage: (Long) -> Unit,
     onClearMessages: () -> Unit,
     onOpenContext: () -> Unit,
@@ -290,8 +303,8 @@ fun TextChatScreen(
                     )
                     Text(
                         text = "1. Tap Paste to translate a copied Vietnamese Zalo message.\n" +
-                            "2. Type your English reply below.\n" +
-                            "3. Tap Copy on any single message (or split line) to paste back into Zalo.",
+                            "2. Type or hold the Mic button to speak your English reply.\n" +
+                            "3. Tap Copy VI on any single message (or split line) to paste back into Zalo.",
                         color = TextMuted,
                         fontSize = 14.sp,
                         lineHeight = 20.sp,
@@ -379,6 +392,49 @@ fun TextChatScreen(
                 }
             }
 
+            // Hold-to-speak bar while recording voice in Text Chat mode
+            if (state.isRecordingTextVoice) {
+                val smoothLevel by animateFloatAsState(
+                    targetValue = state.micLevel,
+                    animationSpec = tween(durationMillis = 80),
+                    label = "textVoiceLevel",
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(RecordingRed.copy(alpha = 0.16f))
+                        .border(1.dp, RecordingRed.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    val heights = listOf(0.45f, 0.85f, 1.0f, 0.7f, 0.4f)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        for (factor in heights) {
+                            val h = (4f + 14f * (smoothLevel * factor).coerceIn(0f, 1f)).dp
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(h)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(RecordingRed),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = "Listening… release to translate & copy",
+                        color = RecordingRed,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Bottom,
@@ -391,7 +447,7 @@ fun TextChatScreen(
                         .clip(RoundedCornerShape(12.dp))
                         .background(VietnameseAccent.copy(alpha = 0.16f))
                         .border(1.dp, VietnameseAccent.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-                        .clickable(enabled = !state.isTranslatingText) {
+                        .clickable(enabled = !state.isTranslatingText && !state.isRecordingTextVoice) {
                             val clip = readClipboard()
                             if (!clip.isNullOrBlank()) {
                                 if (draft.isBlank()) {
@@ -420,7 +476,7 @@ fun TextChatScreen(
                     maxLines = 4,
                     placeholder = {
                         Text(
-                            text = "Paste Zalo message or type reply…",
+                            text = "Paste, type, or hold mic…",
                             color = TextMuted.copy(alpha = 0.6f),
                             fontSize = 14.sp,
                         )
@@ -437,33 +493,45 @@ fun TextChatScreen(
                     ),
                 )
 
-                val canSend = draft.isNotBlank() && !state.isTranslatingText
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (canSend) PlayingTeal else TableBg)
-                        .clickable(enabled = canSend) {
-                            val toSend = draft.trim()
-                            draft = ""
-                            onSendText(toSend)
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (state.isTranslatingText) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = PlayingTeal,
-                        )
-                    } else {
-                        Icon(
-                            Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Translate",
-                            tint = if (canSend) TableBg else TextMuted.copy(alpha = 0.5f),
-                            modifier = Modifier.size(20.dp),
-                        )
+                val canSend = draft.isNotBlank() && !state.isTranslatingText && !state.isRecordingTextVoice
+                if (draft.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (canSend) PlayingTeal else TableBg)
+                            .clickable(enabled = canSend) {
+                                val toSend = draft.trim()
+                                draft = ""
+                                onSendText(toSend)
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (state.isTranslatingText) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = PlayingTeal,
+                            )
+                        } else {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "Translate",
+                                tint = if (canSend) TableBg else TextMuted.copy(alpha = 0.5f),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
+                } else {
+                    HoldToSpeakTextButton(
+                        isRecording = state.isRecordingTextVoice,
+                        isTranslating = state.isTranslatingText,
+                        hasMicPermission = hasMicPermission,
+                        onRequestMicPermission = onRequestMicPermission,
+                        onStart = onStartVoiceInput,
+                        onStop = onStopVoiceInput,
+                        onCancel = onCancelVoiceInput,
+                    )
                 }
             }
         }
@@ -642,6 +710,92 @@ private fun TextMessageCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun HoldToSpeakTextButton(
+    isRecording: Boolean,
+    isTranslating: Boolean,
+    hasMicPermission: Boolean,
+    onRequestMicPermission: () -> Unit,
+    onStart: () -> Boolean,
+    onStop: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val view = LocalView.current
+    var held by remember { mutableStateOf(false) }
+    val active = isRecording || held
+    val currentHasPerm by rememberUpdatedState(hasMicPermission)
+    val currentRequestPerm by rememberUpdatedState(onRequestMicPermission)
+    val currentOnStart by rememberUpdatedState(onStart)
+    val currentOnStop by rememberUpdatedState(onStop)
+    val currentOnCancel by rememberUpdatedState(onCancel)
+
+    val bgColor by animateColorAsState(
+        targetValue = if (active) RecordingRed else PlayingTeal.copy(alpha = 0.2f),
+        label = "holdMicBg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (active) RecordingRed else PlayingTeal.copy(alpha = 0.65f),
+        label = "holdMicBorder",
+    )
+
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(bgColor)
+            .border(1.5.dp, borderColor, RoundedCornerShape(12.dp))
+            .pointerInput(isTranslating) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (isTranslating) {
+                        waitForUpOrCancellation()
+                        return@awaitEachGesture
+                    }
+                    if (!currentHasPerm) {
+                        waitForUpOrCancellation()
+                        currentRequestPerm()
+                        return@awaitEachGesture
+                    }
+                    val started = currentOnStart()
+                    if (!started) {
+                        waitForUpOrCancellation()
+                        return@awaitEachGesture
+                    }
+                    down.consume()
+                    held = true
+                    view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    val up = try {
+                        waitForUpOrCancellation()
+                    } finally {
+                        held = false
+                    }
+                    if (up != null) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                        currentOnStop()
+                    } else {
+                        currentOnCancel()
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (isTranslating) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                strokeWidth = 2.dp,
+                color = PlayingTeal,
+            )
+        } else {
+            Icon(
+                Icons.Filled.Mic,
+                contentDescription = "Hold to speak & translate to copyable text",
+                tint = if (active) Color.White else PlayingTeal,
+                modifier = Modifier.size(22.dp),
+            )
         }
     }
 }
