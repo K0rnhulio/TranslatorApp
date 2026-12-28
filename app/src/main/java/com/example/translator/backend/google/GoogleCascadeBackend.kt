@@ -255,7 +255,7 @@ class GoogleCascadeBackend(
         val systemText = buildString {
             appendLine("You are a consecutive EN-VI interpreter. Output JSON with \"translation\" FIRST, then \"source\".")
             appendLine("Translate the audio into natural spoken target language; transcribe the audio verbatim in \"source\".")
-            appendLine(settings.tone.promptInstruction)
+            appendLine(settings.buildPromptGuidance())
             appendLine("Preserve exact meaning (do not invent words not spoken). Handle EN-VI code-switching naturally.")
             append("If there is no intelligible speech, return {\"translation\": \"\", \"source\": \"\"}.")
         }
@@ -316,12 +316,16 @@ class GoogleCascadeBackend(
                     .put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL")),
             )
 
-        val request = Request.Builder()
-            .url("$VERTEX_BASE/models/$AUDIO_MT_MODEL:streamGenerateContent?alt=sse")
-            .header("x-goog-api-key", geminiApiKey.trim())
-            .header("Content-Type", "application/json; charset=utf-8")
-            .post(payload.toString().toRequestBody(JSON_MEDIA))
-            .build()
+        val request = try {
+            Request.Builder()
+                .url("$VERTEX_BASE/models/$AUDIO_MT_MODEL:streamGenerateContent?alt=sse")
+                .header("x-goog-api-key", geminiApiKey.trim())
+                .header("Content-Type", "application/json; charset=utf-8")
+                .post(payload.toString().toRequestBody(JSON_MEDIA))
+                .build()
+        } catch (_: IllegalArgumentException) {
+            throw IllegalStateException("Vertex AI API key format is invalid")
+        }
 
         Log.i(TAG, "STT+MT SSE start model=$AUDIO_MT_MODEL wav=${wav.size} history=${history.size}")
         val call = http.newCall(request)
@@ -463,12 +467,16 @@ class GoogleCascadeBackend(
                     ),
             )
 
-        val request = Request.Builder()
-            .url("$VERTEX_BASE/models/$GEMINI_TTS_MODEL:generateContent")
-            .header("x-goog-api-key", geminiApiKey.trim())
-            .header("Content-Type", "application/json; charset=utf-8")
-            .post(payload.toString().toRequestBody(JSON_MEDIA))
-            .build()
+        val request = try {
+            Request.Builder()
+                .url("$VERTEX_BASE/models/$GEMINI_TTS_MODEL:generateContent")
+                .header("x-goog-api-key", geminiApiKey.trim())
+                .header("Content-Type", "application/json; charset=utf-8")
+                .post(payload.toString().toRequestBody(JSON_MEDIA))
+                .build()
+        } catch (_: IllegalArgumentException) {
+            throw IllegalStateException("Vertex AI API key format is invalid")
+        }
 
         Log.i(TAG, "Gemini TTS start model=$GEMINI_TTS_MODEL voice=$voiceName")
         val raw = executeTtsCall(request, "Gemini TTS")

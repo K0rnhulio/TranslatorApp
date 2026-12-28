@@ -43,7 +43,10 @@ class GeminiLiveBackend(
     private val main = Handler(Looper.getMainLooper())
     private val opened = AtomicBoolean(false)
     private val setupDone = AtomicBoolean(false)
-    private val generation = AtomicInteger(0)
+    private val socketIdSeq = AtomicInteger(0)
+    private val settingsRevision = AtomicInteger(0)
+    @Volatile private var activeSocketId: Int = 0
+    @Volatile private var activeSettingsRevision: Int = 0
 
     private val http = OkHttpClient.Builder()
         .pingInterval(15, TimeUnit.SECONDS)
@@ -62,7 +65,9 @@ class GeminiLiveBackend(
     private var sender: Thread? = null
     private val promoteLock = Any()
     @Volatile private var pendingSocket: WebSocket? = null
-    @Volatile private var pendingGen: Int = 0
+    @Volatile private var pendingSocketId: Int = 0
+    @Volatile private var pendingSetupReady: Boolean = false
+    @Volatile private var pendingSettingsRevision: Int = 0
 
     private sealed interface Outgoing {
         data object Start : Outgoing
@@ -75,22 +80,33 @@ class GeminiLiveBackend(
             emit { listener.onError("Missing GEMINI_API_KEY") }
             return
         }
-        val gen = generation.incrementAndGet()
+        abortRotate()
         closeSocket()
+        val id = socketIdSeq.incrementAndGet()
+        activeSocketId = id
         opened.set(false)
         setupDone.set(false)
         emit { listener.onConnecting() }
-        Log.i(TAG, "Connecting gen=$gen model=$MODEL")
+        Log.i(TAG, "Connecting id=$id model=$MODEL")
         val url = "$WS_URL?key=${apiKey.trim()}"
-        socket = http.newWebSocket(Request.Builder().url(url).build(), SocketListener(gen))
+        socket = http.newWebSocket(Request.Builder().url(url).build(), SocketListener(id))
         startSender()
     }
 
     override fun updateContext(history: List<ConversationTurn>, settings: TranslationSettings) {
         val changed = settings.tone != currentSettings.tone ||
-            settings.voiceGender != currentSettings.voiceGender
+            settings.voiceGender != currentSettings.voiceGender ||
+            settings.aboutMe != currentSettings.aboutMe ||
+            settings.interlocutor != currentSettings.interlocutor ||
+            settings.situation != currentSettings.situation ||
+            settings.conversationContext != currentSettings.conversationContext
         currentSettings = settings
-        if (changed && setupDone.get()) {
+        if (!changed) return
+        settingsRevision.incrementAndGet()
+        if (setupDone.get()) {
+            if (rotating.get() && pendingSettingsRevision != settingsRevision.get()) {
+                abortRotate()
+            }
             rotateSession()
         }
     }
@@ -120,14 +136,18 @@ class GeminiLiveBackend(
     override fun rotateSession() {
         if (!isConfigured || !setupDone.get()) return
         if (!rotating.compareAndSet(false, true)) return
-        val newGen = generation.get() + 1
-        Log.i(TAG, "Hot-rotating session to gen=$newGen")
+        val id = socketIdSeq.incrementAndGet()
+        Log.i(TAG, "Hot-rotating session to id=$id")
         val url = "$WS_URL?key=${apiKey.trim()}"
-        pendingGen = newGen
-        pendingSocket = http.newWebSocket(
-            Request.Builder().url(url).build(),
-            SocketListener(newGen, standby = true),
-        )
+        synchronized(promoteLock) {
+            pendingSocketId = id
+            pendingSetupReady = false
+            pendingSettingsRevision = settingsRevision.get()
+            pendingSocket = http.newWebSocket(
+                Request.Builder().url(url).build(),
+                SocketListener(id, standby = true),
+            )
+        }
     }
 
     override fun notifyIdle() {
@@ -136,10 +156,8 @@ class GeminiLiveBackend(
     }
 
     override fun disconnect() {
-        generation.incrementAndGet()
-        rotating.set(false)
-        pendingSocket?.cancel()
-        pendingSocket = null
+        activeSocketId = 0
+        abortRotate()
         closeSocket()
     }
 
@@ -208,29 +226,44 @@ class GeminiLiveBackend(
     }
 
     private fun tryPromote() {
-        if (pendingSocket == null || busy.get()) return
+        if (pendingSocket == null || !pendingSetupReady || busy.get()) return
+        var needsAnotherRotation = false
         synchronized(promoteLock) {
             val socketToPromote = pendingSocket ?: return
-            if (busy.get()) return
+            if (!pendingSetupReady || busy.get()) return
+            val promotedId = pendingSocketId
+            val promotedRev = pendingSettingsRevision
             pendingSocket = null
+            pendingSocketId = 0
+            pendingSetupReady = false
             val old = socket
             socket = socketToPromote
-            generation.set(pendingGen)
+            activeSocketId = promotedId
+            activeSettingsRevision = promotedRev
             opened.set(true)
             setupDone.set(true)
             rotating.set(false)
-            Log.i(TAG, "Hot-rotate promoted gen=$pendingGen")
+            needsAnotherRotation = promotedRev != settingsRevision.get()
+            Log.i(TAG, "Hot-rotate promoted id=$promotedId rev=$promotedRev")
             try {
                 old?.close(1000, "rotated")
             } catch (_: Throwable) {
             }
         }
+        if (needsAnotherRotation) {
+            rotateSession()
+        }
     }
 
     private fun abortRotate() {
-        pendingSocket?.cancel()
-        pendingSocket = null
-        rotating.set(false)
+        synchronized(promoteLock) {
+            pendingSocketId = 0
+            pendingSetupReady = false
+            val oldPending = pendingSocket
+            pendingSocket = null
+            rotating.set(false)
+            oldPending?.cancel()
+        }
     }
 
     private fun sendJson(body: JSONObject) {
@@ -244,25 +277,35 @@ class GeminiLiveBackend(
     }
 
     private inner class SocketListener(
-        private val gen: Int,
+        private val socketId: Int,
         private val standby: Boolean = false,
     ) : WebSocketListener() {
-        private fun isCurrent(): Boolean = gen == generation.get()
+        @Volatile private var sentRevision: Int = 0
+        private fun isCurrent(): Boolean = socketId != 0 && socketId == activeSocketId
+        private fun isPending(): Boolean = socketId != 0 && socketId == pendingSocketId
 
         override fun onOpen(webSocket: WebSocket, response: Response) {
-            if (!standby && !isCurrent()) return
-            if (!standby) opened.set(true)
-            Log.i(TAG, "WebSocket open standby=$standby gen=$gen")
+            val rev = settingsRevision.get()
+            sentRevision = rev
+            if (standby) {
+                if (!isPending()) return
+                pendingSettingsRevision = rev
+            } else {
+                if (!isCurrent()) return
+                activeSettingsRevision = rev
+                opened.set(true)
+            }
+            Log.i(TAG, "WebSocket open standby=$standby id=$socketId rev=$rev")
             webSocket.send(setupMessage().toString())
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
-            if (standby && !isCurrent()) {
-                handleStandby(webSocket, text)
+            if (isPending()) {
+                handleStandby(webSocket, text, sentRevision)
                 return
             }
             if (!isCurrent()) return
-            handleMessage(text)
+            handleMessage(text, sentRevision)
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
@@ -270,7 +313,7 @@ class GeminiLiveBackend(
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            if (standby && !isCurrent()) {
+            if (isPending()) {
                 Log.w(TAG, "Hot-rotate failed: ${t.message}")
                 abortRotate()
                 return
@@ -288,12 +331,12 @@ class GeminiLiveBackend(
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-            if (!standby) Log.w(TAG, "WebSocket closing $code $reason")
+            if (isCurrent()) Log.w(TAG, "WebSocket closing $code $reason")
             webSocket.close(code, reason)
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-            if (standby && !isCurrent()) {
+            if (isPending()) {
                 if (pendingSocket === webSocket) abortRotate()
                 return
             }
@@ -310,15 +353,20 @@ class GeminiLiveBackend(
         }
     }
 
-    private fun handleStandby(webSocket: WebSocket, text: String) {
+    private fun handleStandby(webSocket: WebSocket, text: String, sentRevision: Int) {
         val json = try {
             JSONObject(text)
         } catch (_: Throwable) {
             return
         }
         if (json.has("setupComplete")) {
-            Log.i(TAG, "Hot-rotate setupComplete")
-            if (pendingSocket == null) pendingSocket = webSocket
+            Log.i(TAG, "Hot-rotate setupComplete rev=$sentRevision")
+            synchronized(promoteLock) {
+                if (pendingSocket === webSocket) {
+                    pendingSettingsRevision = sentRevision
+                    pendingSetupReady = true
+                }
+            }
             tryPromote()
         } else if (json.has("error")) {
             Log.w(TAG, "Hot-rotate error: $text")
@@ -326,7 +374,7 @@ class GeminiLiveBackend(
         }
     }
 
-    private fun handleMessage(text: String) {
+    private fun handleMessage(text: String, sentRevision: Int) {
         val json = try {
             JSONObject(text)
         } catch (_: Throwable) {
@@ -334,9 +382,13 @@ class GeminiLiveBackend(
         }
         when {
             json.has("setupComplete") -> {
+                activeSettingsRevision = sentRevision
                 setupDone.set(true)
-                Log.i(TAG, "setupComplete")
+                Log.i(TAG, "setupComplete rev=$sentRevision")
                 emit { listener.onReady() }
+                if (sentRevision != settingsRevision.get()) {
+                    rotateSession()
+                }
             }
             json.has("goAway") -> emit { listener.onDisconnected("goAway") }
             json.has("serverContent") -> handleServerContent(json.getJSONObject("serverContent"))
@@ -411,7 +463,7 @@ class GeminiLiveBackend(
                     ),
                 ),
             )
-        val instruction = "$SYSTEM_INSTRUCTION\n${currentSettings.tone.promptInstruction}"
+        val instruction = "$SYSTEM_INSTRUCTION\n${currentSettings.buildPromptGuidance()}"
         val modelResource = "projects/${projectId.trim()}/locations/$REGION/publishers/google/models/$MODEL"
         return JSONObject().put(
             "setup",

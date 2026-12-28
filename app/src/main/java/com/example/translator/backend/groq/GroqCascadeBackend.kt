@@ -265,7 +265,7 @@ class GroqCascadeBackend(
         history: List<ConversationTurn>,
         settings: TranslationSettings,
     ): String {
-        val systemPrompt = "$TRANSLATE_SYSTEM\n${settings.tone.promptInstruction}"
+        val systemPrompt = "$TRANSLATE_SYSTEM\n${settings.buildPromptGuidance()}"
         val userContent = buildString {
             if (history.isNotEmpty()) {
                 appendLine("Recent conversation context (for consistent pronouns and meaning):")

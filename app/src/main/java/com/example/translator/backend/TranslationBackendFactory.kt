@@ -1,9 +1,9 @@
 package com.example.translator.backend
 
-import com.example.translator.BuildConfig
 import com.example.translator.backend.gemini.GeminiLiveBackend
 import com.example.translator.backend.google.GoogleCascadeBackend
 import com.example.translator.backend.groq.GroqCascadeBackend
+import com.example.translator.model.ApiKeysConfig
 import com.example.translator.model.BackendOption
 
 enum class TranslationBackendKind {
@@ -21,34 +21,36 @@ object TranslationBackendFactory {
     fun create(
         listener: TranslationBackendListener,
         selected: TranslationBackendKind = kind,
+        keys: ApiKeysConfig = ApiKeysConfig.fromBuildConfig(),
     ): TranslationBackend {
+        val clean = keys.trimmed()
         return when (selected) {
             TranslationBackendKind.GOOGLE_CASCADE ->
                 GoogleCascadeBackend(
-                    geminiApiKey = BuildConfig.GEMINI_API_KEY,
-                    cloudTtsApiKey = BuildConfig.GOOGLE_CLOUD_TTS_KEY,
+                    geminiApiKey = clean.geminiApiKey,
+                    cloudTtsApiKey = clean.googleCloudTtsKey,
                     listener = listener,
                 )
             TranslationBackendKind.GEMINI_LIVE ->
                 GeminiLiveBackend(
-                    apiKey = BuildConfig.GEMINI_API_KEY,
-                    projectId = BuildConfig.GOOGLE_CLOUD_PROJECT,
+                    apiKey = clean.geminiApiKey,
+                    projectId = clean.googleCloudProject,
                     listener = listener,
                 )
             TranslationBackendKind.GROQ_CASCADE ->
                 GroqCascadeBackend(
-                    groqApiKey = BuildConfig.GROQ_API_KEY,
-                    cartesiaApiKey = BuildConfig.CARTESIA_API_KEY,
+                    groqApiKey = clean.groqApiKey,
+                    cartesiaApiKey = clean.cartesiaApiKey,
                     listener = listener,
                 )
         }
     }
 
-    fun availableOptions(): List<BackendOption> {
-        val hasGemini = BuildConfig.GEMINI_API_KEY.isNotBlank()
-        val hasCloudTts = BuildConfig.GOOGLE_CLOUD_TTS_KEY.isNotBlank()
-        val hasGroq = BuildConfig.GROQ_API_KEY.isNotBlank() &&
-            BuildConfig.CARTESIA_API_KEY.isNotBlank()
+    fun availableOptions(
+        keys: ApiKeysConfig = ApiKeysConfig.fromBuildConfig(),
+    ): List<BackendOption> {
+        val clean = keys.trimmed()
+        val hasCloudTts = clean.googleCloudTtsKey.isNotBlank()
         return listOf(
             BackendOption(
                 kind = TranslationBackendKind.GOOGLE_CASCADE,
@@ -58,19 +60,19 @@ object TranslationBackendFactory {
                 } else {
                     "Vertex AI Gemini 3.1 Flash Lite + Gemini 3.8 Flash Lite TTS"
                 },
-                configured = hasGemini,
+                configured = clean.hasGoogleCascade,
             ),
             BackendOption(
                 kind = TranslationBackendKind.GEMINI_LIVE,
                 title = "Gemini Live (Vertex AI)",
                 subtitle = "Native audio-to-audio WebSocket (us-west1)",
-                configured = hasGemini && BuildConfig.GOOGLE_CLOUD_PROJECT.isNotBlank(),
+                configured = clean.hasGeminiLive,
             ),
             BackendOption(
                 kind = TranslationBackendKind.GROQ_CASCADE,
                 title = "Groq + Cartesia",
                 subtitle = "Whisper Turbo → Qwen 3.6 → Sonic 3.5",
-                configured = hasGroq,
+                configured = clean.hasGroqCascade,
             ),
         )
     }
